@@ -2,10 +2,10 @@
 
 # --------------------------------------------------
 # name   : GitHub_Repo_Sync.sh
-# desc   : Windows 版 GitHub 仓库双向同步脚本，拉取远程更新并提交推送本地变更
-# date   : 2026-11-29 15:59:28
+# desc   : Linux 版 GitHub 仓库双向同步脚本，拉取远程更新并提交推送本地变更
+# date   : 2026-11-30 17:06:00
 # author : ChatGPT JK789
-# ver    : 0.8.0
+# ver    : 0.6.2
 # --------------------------------------------------
 
 # 解释器守卫：必须早于 set -u 等 Bash 专有选项，给出可读错误提示。
@@ -29,14 +29,25 @@ case "$(uname -s)" in
     *)                    IS_WIN=0 ;;
 esac
 
-# 本脚本仅支持 Windows Git Bash；原生 Linux 请使用 Backup.sh。
-if (( IS_WIN == 0 )); then
-    printf '[ERROR] 本脚本仅支持 Windows Git Bash 环境，当前系统不匹配。\n' >&2
+# 本脚本仅支持原生 Linux；Windows 环境请使用 GitHub_Repo_Sync_Win.sh。
+if (( IS_WIN == 1 )); then
+    printf '[ERROR] 本脚本仅支持原生 Linux 环境，Windows Git Bash 请使用 GitHub_Repo_Sync_Win.sh。\n' >&2
+    exit 1
+fi
+
+# 检查并确认当前进程具备 Root 权限（仅原生 Linux 校验 EUID）。
+if (( EUID != 0 )); then
+    printf '[ERROR] 此脚本必须以 root 权限运行。\n' >&2
+    printf '请使用以下命令重新运行（已保留原有参数）：\n  sudo -- bash %q' "$0" >&2
+    if (( $# > 0 )); then
+        printf ' %q' "$@" >&2
+    fi
+    printf '\n' >&2
     exit 1
 fi
 
 # 声明当前脚本版本。
-readonly SCRIPT_VERSION="0.8.0"
+readonly SCRIPT_VERSION="0.6.2"
 
 # 脚本加载含凭据的 .env，收紧默认文件权限，避免新建文件被 group/other 读取。
 umask 077
@@ -52,6 +63,22 @@ readonly SCRIPT_DESCRIPTION="拉取远程更新，提交并推送本地变更"
 # 分隔线固定为 50 个可见 ASCII 字符。
 readonly HR="--------------------------------------------------"
 readonly HR_EQ="=================================================="
+
+# 固定标签：每个标签在终端中均占 6 个显示列（中文按双宽计算）。
+readonly LABEL_REPO='仓  库'
+readonly LABEL_BRANCH='分  支'
+
+# 执行结果统计；由 process_repo 在主流程中更新，避免子 shell 计数丢失。
+STAT_TOTAL=0
+STAT_SUCCESS=0
+STAT_SKIPPED=0
+STAT_FAILED=0
+
+# 备份保留数量。
+readonly BACKUP_KEEP_COUNT=5
+
+# 备份源目录：打包该目录下所有被同步的 GitHub 仓库，自动排除各仓库的 .git。
+readonly BACKUP_SOURCE_DIR="/root/GitHub"
 
 # 脚本所在目录，用于定位同目录下的 .env 配置文件。
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -85,96 +112,98 @@ setup_colors() {
     fi
 }
 
-log_info() {
-    printf '%s[INFO]%s %s\n' "$COLOR_CYAN" "$COLOR_RESET" "$*" >&2
-}
-
-log_success() {
-    printf '%s[ OK ]%s %s\n' "$COLOR_GREEN" "$COLOR_RESET" "$*" >&2
-}
-
-log_warn() {
-    printf '%s[WARN]%s %s\n' "$COLOR_YELLOW" "$COLOR_RESET" "$*" >&2
-}
-
-log_error() {
-    printf '%s[ERROR]%s %s\n' "$COLOR_RED" "$COLOR_RESET" "$*" >&2
-}
-
-log_debug() {
-    if [[ "${APP_DEBUG:-0}" == '1' ]]; then
-        printf '%s[DEBUG]%s %s\n' "$COLOR_GRAY" "$COLOR_RESET" "$*" >&2
-    fi
-}
-
-# 打印单线分隔线。
-hr() {
-    printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}"
-}
-
-# 打印双线分隔线。
-hreq() {
-    printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}"
-}
-
-# 打印"标签: 值"行；标签「仓  库」占 6 列，与 [INFO]/[ OK ] 标签同宽、前后对齐，
-# 再补 1 个空格让值（小姐姐）与日志正文（开始处理仓库）同从第 7 列开始。
-kv() {
-    local label="${1:?kv 缺少标签参数}"
-    local value="${2-}"
-
-    printf '%s%s%s %s\n' \
-        "$COLOR_CYAN" "$label" "$COLOR_RESET" "$value"
-}
-
-# 计算文本的终端显示宽度：ASCII 1 字节宽 1，CJK/全角 3 字节宽 2，4 字节字符（如 emoji）按宽 2 估算。
-# 宽度 = (字符数 + 字节数) / 2。
+# 计算文本的终端显示宽度：ASCII 1 列，CJK/全角 3 字节 UTF-8 为 2 列，4 字节字符按 2 列估算。
+# 宽度 = (字符数 + 字节数) / 2。不能仅用字符串长度，否则中文标签会错位。
 # 参数：$1 文本。stdout 输出显示宽度数值。
 _display_width() {
     local text="$1"
     local byte_count char_count
     byte_count=$(printf '%s' "$text" | wc -c)
-    char_count=$(printf '%s' "$text" | LC_ALL=C.UTF-8 wc -m)
+    char_count=$(printf '%s' "$text" | LC_ALL=C.UTF-8 wc -m 2>/dev/null || printf '%s' "$text" | wc -m)
     printf '%s' $(( (char_count + byte_count) / 2 ))
 }
 
-# 按终端显示宽度折行打印文本，自动在空格边界断行。
-# 参数：$1 缩进空格数；$2 ANSI 颜色码（可空，空则用终端默认色）；$3 文本。
-# 可用正文宽度 = 50 - 缩进，续行保持相同缩进。
-print_wrapped_text() {
-    local indent="$1"
-    local color="${2:-}"
-    local text="$3"
-    local max_width=$(( 50 - indent ))
-    local line="" line_width=0 word word_width first=1
+# 统一标签输出：标签按终端显示宽度补齐到 6 列，后接 1 个空格，正文从同一列开始。
+# ANSI 颜色码仅包裹标签，不参与补齐与对齐计算；无颜色时颜色码为空串。
+# 参数：$1 颜色；$2 标签；$3 正文。
+emit_label() {
+    local color="$1" label="$2" text="$3"
+    local width pad
+    width=$(_display_width "$label")
+    if (( width >= 6 )); then
+        pad=0
+    else
+        pad=$(( 6 - width ))
+    fi
+    printf '%s%s%*s%s %s\n' "$color" "$label" "$pad" '' "$COLOR_RESET" "$text" >&2
+}
 
-    for word in $text; do
-        word_width=$(_display_width "$word")
-        if (( first )); then
-            line="$word"
-            line_width=$word_width
-            first=0
-        elif (( line_width + 1 + word_width > max_width )); then
-            printf '%*s%s%s%s\n' "$indent" '' "$color" "$line" "$COLOR_RESET"
-            line="$word"
-            line_width=$word_width
-        else
-            line="$line $word"
-            line_width=$(( line_width + 1 + word_width ))
-        fi
-    done
-    if (( line_width > 0 )); then
-        printf '%*s%s%s%s\n' "$indent" '' "$color" "$line" "$COLOR_RESET"
+# 五种固定状态标识，标签均为 6 个显示列。
+log_info() {
+    emit_label "$COLOR_BLUE" '[INFO]' "$*"
+}
+
+log_success() {
+    emit_label "$COLOR_GREEN" '[ OK ]' "$*"
+}
+
+log_skip() {
+    emit_label "$COLOR_GRAY" '[SKIP]' "$*"
+}
+
+log_warn() {
+    emit_label "$COLOR_YELLOW" '[WARN]' "$*"
+}
+
+log_error() {
+    emit_label "$COLOR_RED" '[FAIL]' "$*"
+}
+
+log_debug() {
+    if [[ "${APP_DEBUG:-0}" == '1' ]]; then
+        emit_label "$COLOR_GRAY" '[DBG ]' "$*"
     fi
 }
 
-# 打印启动横幅：双线 → 名字/作者（标签青色）→ 单线 → 说明（标签青色）→ 说明文本 → 双线。
+# 将秒数格式化为易读的耗时文本（<60s 显示 "N秒"，否则显示 "N分MM秒"）。
+format_duration() {
+    local total_seconds="${1:?缺少秒数}"
+    local minutes=$(( total_seconds / 60 ))
+    local seconds=$(( total_seconds % 60 ))
+
+    if (( minutes > 0 )); then
+        printf '%d分%02d秒' "$minutes" "$seconds"
+    else
+        printf '%d秒' "$seconds"
+    fi
+}
+
+# 打印单线分隔线；与日志统一输出到 stderr，保证重定向时顺序稳定。
+hr() {
+    printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}" >&2
+}
+
+# 打印双线分隔线。
+hreq() {
+    printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}" >&2
+}
+
+# 打印“标签 值”行；标签按终端显示宽度对齐到 6 列，与状态标识同宽。
+kv() {
+    local label="${1:?kv 缺少标签参数}"
+    local value="${2-}"
+
+    emit_label "$COLOR_CYAN" "$label" "$value"
+}
+
+# 打印启动横幅：双线 → 名称/作者 → 单线 → 说明 → 双线。
+# 标签统一为「名  称/作  者/说  明」六列、无冒号，值从同一列开始。
 print_script_header() {
     hreq
-    printf '%s名  字%s %s v%s\n' "$COLOR_CYAN" "$COLOR_RESET" "$SCRIPT_NAME" "$SCRIPT_VERSION"
-    printf '%s作  者%s %s\n' "$COLOR_CYAN" "$COLOR_RESET" "$SCRIPT_AUTHOR"
+    kv '名  称' "$SCRIPT_NAME v$SCRIPT_VERSION"
+    kv '作  者' "$SCRIPT_AUTHOR"
     hr
-    printf '%s说  明%s %s\n' "$COLOR_CYAN" "$COLOR_RESET" "$SCRIPT_DESCRIPTION"
+    kv '说  明' "$SCRIPT_DESCRIPTION"
     hreq
 }
 
@@ -204,28 +233,22 @@ show_help() {
 选项：
   -h, --help       显示此帮助信息并退出
       --version    显示脚本版本并退出
-      --menu       兼容参数，等价于无参数运行（不显示菜单、不等待输入）
 
 说明：
-  无参数运行时按配置批量同步全部仓库：拉取远程更新，检测到本地变更后
-  自动提交，再经统一推送保护推送到配置的正式分支，同时更新文件头日期。
-  不弹出菜单、不等待输入，可供定时任务调用；在 Windows Git Bash 环境运行。
+  批量拉取 GitHub 仓库更新，检测到本地变更时按明确路径暂存、提交并推送，
+  有更新时在脚本目录创建 tar.gz 备份，并通过 Telegram 通知结果。
+  需要以 root 权限运行；在脚本同目录 .env 设置 AUTO_PUSH=0 可只提交不推送。
 
-配置（同目录 .env 中的 ACCOUNTS，每行一个仓库）：
-  别名,远程地址,本地目录[,push_branch=<分支名>]
+配置（脚本同目录 .env 中的 ACCOUNTS，每行一个仓库）：
+  别名,远程地址,本地目录[,<目标分支>]
 
-  第 4 段可选，旧三字段配置继续有效（正式分支默认 main）。
-  可用 shell 条件语句按 OSTYPE 区分 Linux / Windows 配置；
-  仓库数量不限，别名与地址允许重复；字段格式错误时整条安全跳过。
+  第 4 段可直接写 main/beta/work 等分支名，也兼容 push_branch=<分支名>；
+  旧三字段配置继续有效（目标分支默认 main）；
+  支持 main、beta、work 等合法分支名；字段格式错误时整条安全跳过。
 
-默认值：
-  正式推送分支 = push_branch 指定值，未配置时为 main。
-  AUTO_PUSH 未配置或不为 0 时执行推送；设为 0 时只提交不推送。
-
-推送保护（所有仓库统一执行）：
-  推送前检查当前分支、工作区、index.lock、未完成操作与远程分支关系；
-  只允许 git push origin <正式分支>，推送后复核 HEAD 一致。
-  非正式分支、工作区不干净、远程领先或分叉均停止，不切换分支、不改写历史。
+目标分支保护：
+  远程目标分支不存在，或当前检出分支与目标分支不一致时，禁止推送并报错；
+  不切换分支、不创建远程分支、不改写历史。拉取仍按远程默认分支进行。
 EOF
 }
 
@@ -244,20 +267,13 @@ load_env_file() {
         return 1
     fi
 
-    # 环境文件按 shell 配置加载（允许条件分支与 heredoc，例如按 OSTYPE 选择 ACCOUNTS），
-    # 故不限制文件内容的语法，只做文件级校验：拒绝符号链接、校验属主与 group/other 可写权限。
-    # Windows ACL 下权限位映射不完整（实测 chmod 666 后 stat/find 仍报 644），该校验为尽力而为。
-    if [[ -L "$env_file" ]]; then
-        log_error "环境变量文件是符号链接，拒绝加载：$env_file"
-        return 1
-    fi
-
+    # 环境文件会被 source 执行，必须确认归属与权限，防止加载被篡改的配置。
     if [[ ! -O "$env_file" ]]; then
         log_error "环境变量文件不属于当前用户，拒绝加载：$env_file"
         return 1
     fi
 
-    # 检查 group/other 是否拥有写权限，存在则拒绝加载（Windows 下为尽力而为）。
+    # 检查 group/other 是否拥有写权限，存在则拒绝加载。
     if [[ -n "$(find "$env_file" -maxdepth 0 -type f \( -perm -g=w -o -perm -o=w \) -print 2>/dev/null)" ]]; then
         log_error "环境变量文件 group/other 可写，拒绝加载：$env_file"
         return 1
@@ -305,46 +321,57 @@ resolve_default_branch() {
     printf '%s' "$branch"
 }
 
-# 更新已修改脚本文件头中的日期与更新时间字段。
-# 参数：$1 仓库目录。
-# 副作用：原地修改匹配文件的字段，仅处理本地已修改、待推送的文件。
-update_header_date() {
-    local repo_dir="${1:?缺少仓库目录}"
-    local now
-    local repo_root
-    local file abs_file
+# 解析仓库配置第 4 段的目标推送分支。
+# 三字段旧配置（第 4 段为空）默认 main；兼容裸分支名（main/beta/work）与
+# push_branch=<合法分支名> 两种写法，与 .env.example / README 示例保持一致；
+# 其余写法一律返回 1，由调用方安全跳过该仓库，绝不猜测分支。
+# 参数：$1 第 4 段原始文本。stdout：目标分支名。返回：0 合法；1 非法。
+parse_push_branch() {
+    local raw="${1-}"
+    local branch
 
-    now=$(date +'%Y-%m-%d %H:%M:%S')
-    # 获取仓库根目录，将 diff 输出的相对路径转换为绝对路径，避免在错误目录查找文件。
-    if ! repo_root="$(git -C "$repo_dir" rev-parse --show-toplevel)"; then
-        log_error "获取仓库根目录失败：$repo_dir"
+    if [[ -z "${raw//[[:space:]]/}" ]]; then
+        printf '%s' 'main'
+        return 0
+    fi
+    if [[ "$raw" == push_branch=* ]]; then
+        branch="${raw#push_branch=}"
+    else
+        branch="$raw"
+    fi
+    # 去除首尾空白。
+    branch="${branch#"${branch%%[![:space:]]*}"}"
+    branch="${branch%"${branch##*[![:space:]]}"}"
+    [[ -n "$branch" ]] || return 1
+    # 禁止以 - 开头、含 .. 或 Git 分支名非法字符。
+    if [[ "$branch" == -* || "$branch" == *..* ]] || [[ ! "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
         return 1
     fi
+    printf '%s' "$branch"
+}
 
-    while IFS= read -r -d '' file; do
-        abs_file="${repo_root}/${file}"
-        [[ -f "$abs_file" ]] || continue
+# 发送 Telegram 通知。
+# 参数：$1 通知消息内容。
+# 副作用：发送 HTTP 请求到 Telegram API。
+send_telegram_message() {
+    local message="${1:?缺少通知消息内容}"
 
-        if grep -qE '^(# *date[[:space:]]*:|#!date[[:space:]]*=|# *更新时间[[:space:]]*:)' "$abs_file"; then
-            # 使用 -E 启用扩展正则，使括号作为捕获组，与 grep -E 的正则保持一致；
-            # 同时区分 GNU sed 与 BSD sed 的原地修改参数。
-            if sed --version >/dev/null 2>&1; then
-                sed -E -i \
-                    -e "s|^(# *date[[:space:]]*:[[:space:]]*).*$|\1$now|" \
-                    -e "s|^(#!date[[:space:]]*=[[:space:]]*).*$|\1$now|" \
-                    -e "s|^(# *更新时间[[:space:]]*:[[:space:]]*).*$|\1$now|" \
-                    "$abs_file"
-            else
-                sed -E -i '' \
-                    -e "s|^(# *date[[:space:]]*:[[:space:]]*).*$|\1$now|" \
-                    -e "s|^(#!date[[:space:]]*=[[:space:]]*).*$|\1$now|" \
-                    -e "s|^(# *更新时间[[:space:]]*:[[:space:]]*).*$|\1$now|" \
-                    "$abs_file"
-            fi
-            log_debug "已更新文件日期与更新时间：$abs_file"
-        fi
-    # 相对 HEAD 对比，覆盖已暂存与未暂存的新增/复制/修改/重命名文件；删除文件由 -f 检查跳过。
-    done < <(git -C "$repo_dir" diff --name-only --no-renames --diff-filter=ACMR HEAD -z)
+    # 检查必要的环境变量是否配置。
+    if [[ -z "${TELEGRAM_TOKEN:-}" || -z "${CHAT_ID:-}" ]]; then
+        log_debug "未配置 TELEGRAM_TOKEN 或 CHAT_ID，跳过 Telegram 发送"
+        return 0
+    fi
+
+    # 使用 .env 中定义的 TG_API 作为 API 基础地址，由 curl --data-urlencode 自动完成 URL 编码。
+    local api_base="${TG_API:-https://api.telegram.org}"
+    # --fail 使 HTTP 4xx/5xx 返回非零退出码；通知属于辅助功能，失败仅警告不中断主流程。
+    if ! curl --fail -s -o /dev/null -X POST "${api_base}/bot${TELEGRAM_TOKEN}/sendMessage" \
+        --data-urlencode "chat_id=${CHAT_ID}" \
+        --data-urlencode "parse_mode=HTML" \
+        --data-urlencode "text=${message}" \
+        --max-time 10; then
+        log_warn "Telegram 通知发送失败"
+    fi
 }
 
 # 判断仓库内相对路径是否属于禁止自动提交的敏感文件。
@@ -362,156 +389,17 @@ is_sensitive_path() {
     return 1
 }
 
-# 解析仓库配置第 4 段的正式推送分支。
-# 三字段旧配置（第 4 段为空）默认 main；仅接受 push_branch=<合法分支名>；
-# 其余写法一律返回 1，由调用方安全跳过该仓库，绝不猜测分支。
-# 参数：$1 第 4 段原始文本。stdout：正式分支名。返回：0 合法；1 非法。
-parse_push_branch() {
-    local raw="${1-}"
-    local branch
-
-    if [[ -z "${raw//[[:space:]]/}" ]]; then
-        printf '%s' 'main'
-        return 0
-    fi
-    [[ "$raw" == push_branch=* ]] || return 1
-    branch="${raw#push_branch=}"
-    # 去除首尾空白。
-    branch="${branch#"${branch%%[![:space:]]*}"}"
-    branch="${branch%"${branch##*[![:space:]]}"}"
-    [[ -n "$branch" ]] || return 1
-    # 禁止以 - 开头、含 .. 或 Git 分支名非法字符。
-    if [[ "$branch" == -* || "$branch" == *..* ]] || [[ ! "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
-        return 1
-    fi
-    printf '%s' "$branch"
-}
-
-# 统一推送保护：所有仓库共用同一套检查，只有安全的普通推送才放行。
-# 参数：$1 仓库别名，$2 仓库目录，$3 正式推送分支。
-# 返回：0 已推送或无需推送；1 检查失败或推送失败（已输出原因）。
-safe_push() {
-    local repo_alias="${1:?缺少仓库别名}"
-    local project_dir="${2:?缺少仓库目录}"
-    local push_branch="${3:?缺少正式推送分支}"
-    local current dirty git_dir state_name origin_url counts behind ahead head_sha remote_sha
-    local -a state_names=(MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG rebase-merge rebase-apply)
-
-    if [[ "${AUTO_PUSH:-1}" != '1' ]]; then
-        log_warn "AUTO_PUSH 未启用，跳过推送：$repo_alias"
-        return 0
-    fi
-
-    # 1. 仓库路径与 Git 有效性。
-    if ! git -C "$project_dir" rev-parse --git-dir >/dev/null 2>&1; then
-        log_error "推送保护：仓库路径无效，已停止：$repo_alias"
-        return 1
-    fi
-
-    # 2. 远程地址必须存在，且不在本函数内改写。
-    if ! origin_url="$(git -C "$project_dir" remote get-url origin 2>/dev/null)" || [[ -z "$origin_url" ]]; then
-        log_error "推送保护：origin 远程地址缺失，已停止：$repo_alias"
-        return 1
-    fi
-
-    # 3. 当前分支必须严格等于正式分支，绝不自动切换。
-    if ! current="$(git -C "$project_dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || [[ "$current" != "$push_branch" ]]; then
-        log_error "推送保护：当前分支为 '${current:-detached}'，正式分支为 '${push_branch}'，已停止：$repo_alias"
-        return 1
-    fi
-
-    # 4. 工作区、暂存区与未跟踪文件必须干净。
-    if ! dirty="$(git -C "$project_dir" status --porcelain --untracked-files=all 2>/dev/null)"; then
-        log_error "推送保护：读取工作区状态失败，已停止：$repo_alias"
-        return 1
-    fi
-    if [[ -n "$dirty" ]]; then
-        log_error "推送保护：工作区/暂存区/未跟踪文件不干净，已停止：$repo_alias"
-        return 1
-    fi
-
-    # 5. index.lock 与未完成的 merge/rebase/cherry-pick 等操作。
-    if ! git_dir="$(git -C "$project_dir" rev-parse --git-dir 2>/dev/null)"; then
-        log_error "推送保护：读取 Git 目录失败，已停止：$repo_alias"
-        return 1
-    fi
-    if [[ "$git_dir" != /* ]]; then
-        git_dir="${project_dir}/${git_dir}"
-    fi
-    if [[ -e "${git_dir}/index.lock" ]]; then
-        log_error "推送保护：检测到 index.lock，已停止：$repo_alias"
-        return 1
-    fi
-    for state_name in "${state_names[@]}"; do
-        if [[ -e "${git_dir}/${state_name}" ]]; then
-            log_error "推送保护：存在未完成的 Git 操作（${state_name}），已停止：$repo_alias"
-            return 1
-        fi
-    done
-
-    # 6. 获取最新远程状态。
-    log_info "推送保护：正在获取远程状态"
-    if ! git -C "$project_dir" fetch origin; then
-        log_error "推送保护：fetch 失败，已停止：$repo_alias"
-        return 1
-    fi
-
-    # 7. 本地与远程分支关系。
-    if ! git -C "$project_dir" rev-parse --verify --quiet "refs/remotes/origin/${push_branch}" >/dev/null 2>&1; then
-        log_error "推送保护：远程分支 origin/${push_branch} 不存在，已停止（不自动创建）：$repo_alias"
-        return 1
-    fi
-    if ! counts="$(git -C "$project_dir" rev-list --left-right --count "origin/${push_branch}...HEAD" 2>/dev/null)"; then
-        log_error "推送保护：比较本地与远程提交失败，已停止：$repo_alias"
-        return 1
-    fi
-    behind=0
-    ahead=0
-    read -r behind ahead <<< "$counts" || true
-    if (( ahead == 0 && behind == 0 )); then
-        log_info "推送保护：本地与 origin/${push_branch} 一致，跳过推送：$repo_alias"
-        return 0
-    fi
-    if (( behind > 0 )); then
-        if (( ahead > 0 )); then
-            log_error "推送保护：本地与 origin/${push_branch} 已分叉（领先 ${ahead}、落后 ${behind}），已停止：$repo_alias"
-        else
-            log_error "推送保护：远程 origin/${push_branch} 领先本地 ${behind} 个提交，已停止：$repo_alias"
-        fi
-        return 1
-    fi
-
-    # 8. 只允许普通推送，不使用 force / all / mirror / tags。
-    log_info "推送保护：本地领先 ${ahead} 个提交，正在推送 origin/${push_branch}"
-    if ! git -C "$project_dir" push origin "$push_branch"; then
-        log_error "推送保护：推送失败，已停止：$repo_alias"
-        return 1
-    fi
-
-    # 9. 推送后重新获取并验证 HEAD 一致。
-    if ! git -C "$project_dir" fetch origin >/dev/null 2>&1; then
-        log_error "推送保护：推送后获取远程状态失败：$repo_alias"
-        return 1
-    fi
-    head_sha="$(git -C "$project_dir" rev-parse HEAD 2>/dev/null || printf '')"
-    remote_sha="$(git -C "$project_dir" rev-parse "origin/${push_branch}" 2>/dev/null || printf '')"
-    if [[ -z "$head_sha" || "$head_sha" != "$remote_sha" ]]; then
-        log_error "推送保护：推送后 HEAD 与 origin/${push_branch} 不一致，已报告失败：$repo_alias"
-        return 1
-    fi
-    log_success "推送保护：已推送并校验 origin/${push_branch}（${head_sha:0:8}）"
-    return 0
-}
-
-# 检测本地变更，按明确路径暂存并提交；推送由 safe_push 统一处理。
-# 参数：$1 仓库别名，$2 仓库目录。
-# stdout：本次处理结果文本（无本地变更 / 已提交本地变更）。
-# 副作用：更新文件头日期、修改 .git 索引、创建提交、向远端推送。
+# 检测本地变更，按明确路径暂存并提交；AUTO_PUSH=1（默认）时推送到目标分支。
+# 参数：$1 仓库别名，$2 仓库目录，$3 目标推送分支。
+# stdout：本次处理结果文本（无本地变更 / 已提交并推送本地变更 / 已提交本地变更（未推送））。
+# 副作用：修改 .git 索引、创建提交、向远端推送。
+# 实现与 GitHub_Repo_Sync_Win.sh 保持一致（参考其提交/推送流程），仅不含文件头日期更新。
 commit_local_changes() {
     local repo_alias="${1:?缺少仓库别名}"
     local project_dir="${2:?缺少仓库目录}"
+    local push_branch="${3:?缺少目标推送分支}"
 
-    # 先显式检查状态命令退出码；仓库损坏或命令失败时不得误判为"无变更"。
+    # 先显式检查状态命令退出码；仓库损坏或命令失败时不得误判为“无变更”。
     if ! git -C "$project_dir" status --porcelain >/dev/null 2>&1; then
         log_error "读取仓库状态失败：$repo_alias"
         return 1
@@ -553,11 +441,10 @@ commit_local_changes() {
         fi
     done
 
-    log_info "检测到本地变更，正在提交"
-    update_header_date "$project_dir"
+    log_debug "检测到本地变更，正在提交"
 
     # 提交前输出变更清单留痕，便于复核暂存范围（对应 GIT_AGENTS 5.1/5.2）。
-    printf '    %s\n' "${changed_paths[@]}" >&2
+    log_debug "变更清单：${changed_paths[*]}"
 
     # 按明确路径暂存，避免盲目 git add -A 夹带无关文件（GIT_AGENTS 5.2）。
     if ! git -C "$project_dir" add -A -- "${changed_paths[@]}"; then
@@ -591,47 +478,88 @@ commit_local_changes() {
         return 1
     fi
 
-    log_success "本地变更已提交"
-    printf '%s' '已提交本地变更'
+    # AUTO_PUSH=0 时只提交不推送，便于先复核再对外同步（AGENTS 3.2）。
+    if [[ "${AUTO_PUSH:-1}" != '1' ]]; then
+        log_debug "AUTO_PUSH 未启用，仅提交不推送：$repo_alias"
+        printf '%s' '已提交本地变更（未推送）'
+        return 0
+    fi
+
+    log_debug "正在推送本地变更到 ${push_branch}"
+    if ! git -C "$project_dir" push origin "$push_branch"; then
+        log_error "推送本地变更失败：$repo_alias / ${push_branch}"
+        return 1
+    fi
+    printf '%s' '已提交并推送本地变更'
+}
+
+# 从远程仓库地址提取仓库名，用于「账户名 / 仓库名」展示，区分同名账户下的不同仓库。
+# 兼容 git@host:org/repo.git 与 https://host/org/repo.git 两种写法。
+repo_name_from_url() {
+    local url="${1-}"
+    local name="${url##*/}"
+    if [[ "$name" == "$url" ]]; then
+        name="${url##*:}"
+    fi
+    name="${name%.git}"
+    printf '%s' "$name"
 }
 
 # 处理单个仓库的同步操作。
-# 参数：$1 仓库别名，$2 仓库 URL，$3 本地项目目录，$4 正式推送分支（默认 main）。
-# 副作用：拉取远程更新、修改本地 .git/config、提交并经统一保护后推送。
+# 参数：$1 仓库别名，$2 仓库 URL，$3 本地项目目录，$4 目标推送分支，$5 序号，$6 仓库总数。
+# 通过全局变量 REPO_RESULT 返回 success/skipped/failed；返回码 0 表示未失败，1 表示失败。
 process_repo() {
     local repo_alias="${1:?缺少仓库别名}"
     local repo_url="${2:?缺少仓库 URL}"
     local project_dir="${3:?缺少本地项目目录}"
     local push_branch="${4:-main}"
+    local index="${5:-1}"
+    local total="${6:-1}"
 
-    hr
-    kv "仓  库" "$repo_alias"
+    local repo_name
+    repo_name="$(repo_name_from_url "$repo_url")"
+
+    # 仓库之间用一个空行区分，首个仓库前不额外空行。
+    if (( index > 1 )); then
+        printf '\n' >&2
+    fi
+    printf '[%d/%d]\n' "$index" "$total" >&2
+    kv "$LABEL_REPO" "${repo_alias} / ${repo_name}"
+    kv "$LABEL_BRANCH" "$push_branch"
     log_info "开始处理仓库"
 
-    # 强制正式分支保护：必须在任何 Git 写操作之前完成检查。
-    # 只看当前实际检出的分支名，与 .env 配置的正式分支（默认 main）严格比对；
-    # 跳过时以 0 返回，避免主流程把「分支不符」记为仓库处理失败。
-    # 尚未成为 Git 仓库的目录没有已检出的正式分支，按保护原则跳过，不执行克隆。
+    REPO_RESULT='success'
+    local remote_status="无远程更新"
+
+    # 本地仓库不存在时先克隆，保留原有自动克隆能力。
     if [[ ! -d "$project_dir/.git" ]]; then
-        log_warn "当前目录不是 Git 仓库，无法确认检出分支为 ${push_branch}，已跳过：$repo_alias"
-        hr
-        printf '\n'
+        log_debug "本地仓库不存在，开始克隆：$project_dir"
+        if ! git clone "$repo_url" "$project_dir"; then
+            log_error "仓库克隆失败：$repo_url"
+            REPO_RESULT='failed'
+            return 1
+        fi
+        log_debug "仓库克隆完成：$project_dir"
+        update_occurred=1
+    else
+        log_debug "本地仓库已存在：$project_dir"
+    fi
+
+    # 目标分支保护：当前检出必须与目标分支一致，否则安全跳过，绝不切换分支。
+    local current_branch
+    if ! current_branch="$(git -C "$project_dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || [[ -z "$current_branch" ]]; then
+        log_warn "无法读取当前分支（Detached HEAD？），无法确认与目标分支 ${push_branch} 一致"
+        log_skip "已跳过该仓库，未执行推送"
+        REPO_RESULT='skipped'
         return 0
     fi
-    local checked_branch
-    if ! checked_branch="$(git -C "$project_dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || [[ -z "$checked_branch" ]]; then
-        log_warn "当前处于 Detached HEAD 或无法读取分支，不是 ${push_branch}，已跳过：$repo_alias"
-        hr
-        printf '\n'
+    if [[ "$current_branch" != "$push_branch" ]]; then
+        log_warn "当前分支 ${current_branch} 与目标分支 ${push_branch} 不一致"
+        log_skip "已跳过该仓库，未执行推送"
+        REPO_RESULT='skipped'
         return 0
     fi
-    if [[ "$checked_branch" != "$push_branch" ]]; then
-        log_warn "当前分支为 '${checked_branch}'，正式推送分支为 '${push_branch}'，已跳过：$repo_alias"
-        hr
-        printf '\n'
-        return 0
-    fi
-    log_debug "分支保护通过：当前检出 ${push_branch}：$project_dir"
+    log_debug "目标分支保护通过：当前检出 ${push_branch}：$project_dir"
 
     # 配置远程仓库地址（使用 git -C 避免切换工作目录）。
     if ! git -C "$project_dir" remote | grep -q '^origin$'; then
@@ -647,50 +575,123 @@ process_repo() {
     git -C "$project_dir" config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
     git -C "$project_dir" config --local core.autocrlf input
 
-    # 获取远程最新信息。
     log_info "正在获取远程更新"
     if ! git -C "$project_dir" fetch origin; then
         log_error "获取远程更新失败：$repo_alias"
+        REPO_RESULT='failed'
         return 1
     fi
 
-    # 解析默认分支，避免硬编码 main。
+    log_info "正在检查本地变更"
+    # 解析默认分支，避免硬编码 main（仅用于拉取，不改变目标推送分支）。
     local default_branch
     default_branch="$(resolve_default_branch "$project_dir")"
-
-    # 比较本地与远程提交。
     local local_commit remote_commit
     local_commit=$(git -C "$project_dir" rev-parse HEAD 2>/dev/null || printf '')
     remote_commit=$(git -C "$project_dir" rev-parse "origin/$default_branch" 2>/dev/null || printf '')
-
     if [[ -n "$remote_commit" && "$local_commit" != "$remote_commit" ]]; then
-        log_info "检测到远程更新，正在拉取"
+        log_debug "检测到远程更新，正在拉取"
         if ! git -C "$project_dir" pull --rebase --autostash origin "$default_branch"; then
             log_error "拉取远程更新失败：$repo_alias"
+            REPO_RESULT='failed'
             return 1
         fi
-        log_success "远程更新已同步"
+        remote_status="已拉取远程更新"
+        update_occurred=1
     else
         log_debug "远程仓库无更新"
     fi
 
-    # 检测并提交本地变更；失败时向上返回非零，避免主流程误报成功。
-    log_info "正在检查本地变更"
+    log_info "正在检查推送条件"
+    if ! git -C "$project_dir" rev-parse --verify --quiet "refs/remotes/origin/${push_branch}" >/dev/null 2>&1; then
+        log_warn "远程分支 origin/${push_branch} 不存在"
+        log_skip "已跳过该仓库，未执行推送"
+        REPO_RESULT='skipped'
+        return 0
+    fi
     local local_change_status
-    if ! local_change_status="$(commit_local_changes "$repo_alias" "$project_dir")"; then
+    if ! local_change_status="$(commit_local_changes "$repo_alias" "$project_dir" "$push_branch")"; then
+        log_error "本地变更提交推送失败：$repo_alias"
+        REPO_RESULT='failed'
         return 1
     fi
-    log_debug "本地变更处理结果：$local_change_status"
+    if [[ "$local_change_status" != '无本地变更' ]]; then
+        remote_status="${remote_status}，${local_change_status}"
+        update_occurred=1
+    fi
 
-    # 无论本次是否产生新提交，都经过同一套推送保护：
-    # 已有本地提交但未推送的仓库会在此被安全推送，已同步的仓库会被跳过。
-    if ! safe_push "$repo_alias" "$project_dir" "$push_branch"; then
+    # 累积状态消息，使用真实换行符；列表符号 + 全角冒号便于移动端扫读。
+    local repo_status
+    repo_status="• ${repo_alias} / ${repo_name}：${remote_status}"
+    ALL_STATUS_MSG+=$'\n'"$repo_status"
+
+    case "$local_change_status" in
+        '无本地变更')           log_success "本地与远程保持一致" ;;
+        *'未推送'*)             log_success "本地变更已提交，未推送" ;;
+        *)                      log_success "本地变更已提交并推送" ;;
+    esac
+    return 0
+}
+
+# 创建备份压缩包。
+# 副作用：打包备份源目录下所有仓库（排除 .git、凭据与备份产物），创建备份目录和压缩文件，清理旧备份。
+create_backup() {
+    local backup_dir
+    local timestamp
+    local backup_file
+
+    if [[ ! -d "$BACKUP_SOURCE_DIR" ]]; then
+        log_error "备份源目录不存在：$BACKUP_SOURCE_DIR"
         return 1
     fi
 
-    log_success "仓库同步完成"
-    hr
-    printf '\n'
+    backup_dir="${SCRIPT_DIR}/backups"
+    timestamp=$(date +'%Y%m%d_%H%M%S')
+    backup_file="${backup_dir}/backup_${timestamp}.tar.gz"
+
+    if ! mkdir -p "$backup_dir"; then
+        log_error "备份目录创建失败：$backup_dir"
+        return 1
+    fi
+
+    log_info "正在备份目录：$BACKUP_SOURCE_DIR"
+    # 打包整个备份源目录：除 .git 外，一并排除凭据、私钥、日志与备份产物，
+    # 避免把敏感文件写入压缩包（AGENTS 3.4 / GIT_AGENTS 13）。
+    if ! tar -czf "$backup_file" -C "$BACKUP_SOURCE_DIR" \
+        --exclude='.git' \
+        --exclude='.env' \
+        --exclude='.env.*' \
+        --exclude='.ssh' \
+        --exclude='*.pem' \
+        --exclude='*.key' \
+        --exclude='*.p12' \
+        --exclude='*.pfx' \
+        --exclude='id_rsa' \
+        --exclude='id_ed25519' \
+        --exclude='.netrc' \
+        --exclude='.git-credentials' \
+        --exclude='*credentials*' \
+        --exclude='*secret*' \
+        --exclude='*.log' \
+        --exclude='backups' \
+        --exclude='*.tar.gz' \
+        -- .; then
+        log_error "备份创建失败"
+        return 1
+    fi
+
+    log_success "备份创建完成：$backup_file"
+
+    # 清理旧备份，按修改时间降序排列，仅保留最近 N 个。
+    local backup_index=0
+    local _timestamp filepath
+    while IFS=' ' read -r -d '' _timestamp filepath; do
+        backup_index=$((backup_index + 1))
+        if (( backup_index > BACKUP_KEEP_COUNT )); then
+            rm -f -- "$filepath"
+            log_debug "已删除旧备份：$filepath"
+        fi
+    done < <(find "$backup_dir" -maxdepth 1 -name 'backup_*.tar.gz' -type f -printf '%T@ %p\0' | sort -z -rn)
 }
 
 # ==================================================
@@ -700,7 +701,7 @@ process_repo() {
 main() {
     setup_colors
 
-    # 解析命令行参数。
+    # 解析命令行参数（--help/--version 也先经过 Root 检查）。
     while (( $# > 0 )); do
         case "$1" in
             -h|--help)
@@ -711,11 +712,6 @@ main() {
                 printf '%s\n' "$SCRIPT_VERSION"
                 return 0
                 ;;
-            --menu)
-                # 菜单交互已移除；保留该参数仅为兼容既有定时任务与快捷方式，
-                # 消耗后继续走无参数批量同步，不弹菜单、不等待输入。
-                shift
-                ;;
             *)
                 log_error "未知参数：$1"
                 return 2
@@ -724,13 +720,13 @@ main() {
     done
 
     # 集中检查必要依赖。
-    check_dependencies git grep sed date find wc uname
+    check_dependencies git curl tar find grep sort date uname
 
     # 记录 git 可执行路径与版本，便于排查环境差异（DEBUG 级）。
     log_debug "git 路径：$(command -v git)；版本：$(git --version 2>/dev/null || printf '未知')"
 
     print_script_header
-    printf '\n'
+    printf '\n' >&2
 
     # 加载环境变量。
     load_env_file "$DEFAULT_ENV_FILE"
@@ -741,28 +737,145 @@ main() {
         exit 1
     fi
 
-    # 遍历 ACCOUNTS 并处理每个仓库。
+    # 初始化状态消息与更新标志；SECONDS 为 Bash 内置秒表，从此处开始计时。
+    ALL_STATUS_MSG=""
+    update_occurred=0
+    SECONDS=0
+    STAT_TOTAL=0
+    STAT_SUCCESS=0
+    STAT_SKIPPED=0
+    STAT_FAILED=0
+
+    # 先把有效配置行解析到数组，自动得出仓库总数，避免写死序号。
+    local -a account_lines=()
+    local config_line
+    while IFS= read -r config_line || [[ -n "$config_line" ]]; do
+        [[ -z "$config_line" || "$config_line" =~ ^[[:space:]]*# ]] && continue
+        account_lines+=("$config_line")
+    done <<< "$ACCOUNTS"
+    STAT_TOTAL=${#account_lines[@]}
+
+    # 遍历配置行并处理每个仓库；序号与总数由数组长度自动计算。
     local repo_alias repo_url project_dir push_field push_branch
-    while IFS=',' read -r repo_alias repo_url project_dir push_field || [[ -n "$repo_alias" ]]; do
-        # 跳过空行和注释行。
-        [[ -z "$repo_alias" || "$repo_alias" =~ ^[[:space:]]*# ]] && continue
-        # 校验必填字段，缺 URL 或目录时跳过该行。
+    local index=0
+    local REPO_RESULT='success'
+    for config_line in "${account_lines[@]}"; do
+        IFS=',' read -r repo_alias repo_url project_dir push_field <<< "$config_line"
+        index=$(( index + 1 ))
+
+        # 校验必填字段，缺 URL 或目录时算作安全跳过。
         if [[ -z "$repo_url" || -z "$project_dir" ]]; then
             log_warn "账号行字段不完整，已跳过：$repo_alias"
+            STAT_SKIPPED=$(( STAT_SKIPPED + 1 ))
             continue
         fi
-        # 第 4 段声明正式推送分支；旧三字段配置默认 main。
+        # 第 4 段声明目标推送分支；旧三字段配置默认 main。
         # 解析失败时不猜测分支，整条配置安全跳过。
         if ! push_branch="$(parse_push_branch "${push_field-}")"; then
-            log_error "正式推送分支配置无效（应为 push_branch=<分支名>），已跳过：$repo_alias"
+            log_error "目标分支配置无效（应为合法分支名），已跳过：$repo_alias"
+            STAT_SKIPPED=$(( STAT_SKIPPED + 1 ))
             continue
         fi
-        process_repo "$repo_alias" "$repo_url" "$project_dir" "$push_branch" || log_warn "仓库处理失败：$repo_alias"
-    done <<< "$ACCOUNTS"
 
+        REPO_RESULT='success'
+        process_repo "$repo_alias" "$repo_url" "$project_dir" "$push_branch" "$index" "$STAT_TOTAL" || true
+        case "$REPO_RESULT" in
+            skipped) STAT_SKIPPED=$(( STAT_SKIPPED + 1 )) ;;
+            failed)  STAT_FAILED=$(( STAT_FAILED + 1 )) ;;
+            *)       STAT_SUCCESS=$(( STAT_SUCCESS + 1 )) ;;
+        esac
+    done
+
+    # 有更新才创建备份；失败不直接退出，确保失败状态能随通知发出。
+    local backup_status
+    local backup_failed=0
+    if (( update_occurred == 1 )); then
+        if create_backup; then
+            backup_status="备份：已创建"
+        else
+            backup_status="备份：创建失败"
+            backup_failed=1
+            log_error "备份创建失败，将在通知中标注"
+        fi
+    else
+        log_debug "未检测到更新，跳过备份"
+        backup_status="备份：无更新，跳过"
+    fi
+
+    # 汇总最终状态：跳过或失败都不能显示成全部成功。
+    local final_level='success' final_message='全部任务执行完成'
+    if (( STAT_FAILED > 0 || backup_failed == 1 )); then
+        final_level='failed'
+        final_message='全部任务执行结束，存在失败项目'
+    elif (( STAT_SKIPPED > 0 )); then
+        final_level='warn'
+        final_message='全部任务执行结束，存在跳过项目'
+    fi
+
+    # 构建 Telegram 通知消息：纯文本 + emoji 分层排版，状态醒目、层级清晰、移动端易读。
+    local status_icon status_text
+    case "$final_level" in
+        failed) status_icon='❌' status_text='存在失败' ;;
+        warn)   status_icon='⚠️' status_text='存在跳过' ;;
+        *)      status_icon='✅' status_text='全部成功' ;;
+    esac
+
+    # 失败原因只取脚本已掌握的信息，不臆测具体故障点。
+    local failure_reason=''
+    if (( STAT_FAILED > 0 )); then
+        failure_reason=$'\n⚠️ 原因：存在仓库处理失败，详见运行日志'
+    elif (( backup_failed == 1 )); then
+        failure_reason=$'\n⚠️ 原因：备份创建失败，详见运行日志'
+    fi
+
+    # 明细为空时给出占位，避免通知里出现悬空标题。
+    local detail_section
+    if [[ -n "$ALL_STATUS_MSG" ]]; then
+        detail_section="$ALL_STATUS_MSG"
+    else
+        detail_section=$'\n• （无仓库明细）'
+    fi
+
+    # 启用 HTML parse_mode 后，明细中的仓库名可能含 < > &，需转义以免 API 拒绝整条消息。
+    # 先转义 & 再转义尖括号，避免新生成的实体被二次转义。
+    detail_section="${detail_section//&/&amp;}"
+    detail_section="${detail_section//</&lt;}"
+    detail_section="${detail_section//>/&gt;}"
+
+    local notify_message
+    printf -v notify_message \
+        '<b>📢 Debian 自动化任务通知</b>\n\n✉️ 标题：GitHub 仓库同步并备份\n%s 状态：%s\n🕐 时间：%s\n⏱️ 耗时：%s\n📦 备份：%s%s\n\n📋 仓库明细%s' \
+        "$status_icon" "$status_text" \
+        "$(date +'%Y-%m-%d %H:%M:%S')" \
+        "$(format_duration "$SECONDS")" \
+        "${backup_status#备份：}" \
+        "$failure_reason" \
+        "$detail_section"
+
+    # 发送通知。
+    send_telegram_message "$notify_message"
+
+    # 执行结果汇总：数量由实际处理过程累加，不写死。
+    printf '\n' >&2
     hreq
-    log_success "全部任务执行完成"
+    printf '执行结果汇总\n' >&2
+    hr
+    printf '仓库总数：%d\n' "$STAT_TOTAL" >&2
+    printf '成功处理：%d\n' "$STAT_SUCCESS" >&2
+    printf '安全跳过：%d\n' "$STAT_SKIPPED" >&2
+    printf '执行失败：%d\n' "$STAT_FAILED" >&2
     hreq
+    case "$final_level" in
+        failed) log_error "$final_message" ;;
+        warn)   log_warn "$final_message" ;;
+        *)      log_success "$final_message" ;;
+    esac
+    hreq
+
+    if [[ "$final_level" == 'failed' ]]; then
+        return 1
+    fi
+    return 0
 }
 
 main "$@"

@@ -3,9 +3,9 @@
 # --------------------------------------------------
 # name   : convert.sh
 # desc   : 批量将 Loon 插件转换为 Surge 模块，支持多 JSON 订阅源、并发与增量转换
-# date   : 2026-11-26 20:17:04
+# date   : 2026-11-30 17:06:00
 # author : ChatGPT JK789
-# ver    : 2.4.4
+# ver    : 2.4.5
 # --------------------------------------------------
 
 # 启用 Bash 严格模式。
@@ -32,7 +32,14 @@ if (( EUID != 0 )); then
 fi
 
 # 声明当前脚本版本，须与文件头 ver 一致，供启动标题读取。
-readonly SCRIPT_VERSION="2.4.4"
+readonly SCRIPT_VERSION="2.4.5"
+
+# 脚本所在目录，三个运维脚本统一从此处读取 .env。
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || {
+    printf '[ERROR] 无法定位脚本目录\n' >&2
+    exit 1
+}
+readonly SCRIPT_DIR
 
 # 全局常量与默认配置。
 # SCRIPT_NAME 为标题使用的简体中文显示名称，须根据脚本用途概括，不使用文件名；
@@ -70,7 +77,7 @@ readonly DEFAULT_JSON_SOURCES=()
 # 下载超时（秒，内置固定值）
 readonly DEFAULT_TIMEOUT=30
 # Telegram 执行结果通知（可选）：凭据为空时跳过通知，不影响转换流程。
-# 键名与同目录 Backup.sh 一致；.env 中的同名项优先，缺失时回退到下列内置值。
+# 键名与同目录 GitHub_Repo_Sync.sh 一致；.env 中的同名项优先，缺失时回退到下列内置值。
 readonly DEFAULT_TELEGRAM_TOKEN=''
 readonly DEFAULT_CHAT_ID=''
 readonly DEFAULT_TG_API='https://api.telegram.org'
@@ -100,6 +107,7 @@ COLOR_GREEN=''
 COLOR_YELLOW=''
 COLOR_BLUE=''
 COLOR_CYAN=''
+COLOR_GRAY=''
 
 # 根据终端能力和 NO_COLOR 环境变量初始化日志颜色。
 # stdout 与 stderr 均须为交互式终端才启用颜色，避免颜色码写入重定向流。
@@ -111,29 +119,63 @@ setup_colors() {
         COLOR_YELLOW=$'\033[33m'
         COLOR_BLUE=$'\033[34m'
         COLOR_CYAN=$'\033[36m'
+        COLOR_GRAY=$'\033[90m'
     fi
+}
+
+# 计算文本的终端显示宽度：ASCII 1 列，CJK/全角 3 字节 UTF-8 为 2 列，4 字节字符按 2 列估算。
+# 宽度 = (字符数 + 字节数) / 2；与 GitHub_Repo_Sync.sh / GitHub_Repo_Sync_Win.sh 一致。
+_display_width() {
+    local text="$1"
+    local byte_count char_count
+    byte_count=$(printf '%s' "$text" | wc -c)
+    char_count=$(printf '%s' "$text" | LC_ALL=C.UTF-8 wc -m 2>/dev/null || printf '%s' "$text" | wc -m)
+    printf '%s' $(( (char_count + byte_count) / 2 ))
+}
+
+# 统一标签输出：标签按终端显示宽度补齐到 6 列，正文从同一列开始。
+# ANSI 颜色码仅包裹标签，不参与补齐与对齐计算；无颜色时颜色码为空串。
+emit_label() {
+    local color="$1" label="$2" text="$3"
+    local width pad
+    width=$(_display_width "$label")
+    if (( width >= 6 )); then
+        pad=0
+    else
+        pad=$(( 6 - width ))
+    fi
+    printf '%s%s%*s%s %s\n' "$color" "$label" "$pad" '' "$COLOR_RESET" "$text" >&2
 }
 
 # 统一日志函数，全部写入 stderr，避免污染 stdout 数据流。
 log_info() {
-    printf '%s[INFO]%s %s\n' "$COLOR_CYAN" "$COLOR_RESET" "$*" >&2
+    emit_label "$COLOR_BLUE" '[INFO]' "$*"
 }
 
 log_success() {
-    printf '%s[ OK ]%s %s\n' "$COLOR_GREEN" "$COLOR_RESET" "$*" >&2
+    emit_label "$COLOR_GREEN" '[ OK ]' "$*"
+}
+
+log_skip() {
+    emit_label "$COLOR_GRAY" '[SKIP]' "$*"
 }
 
 log_warn() {
-    printf '%s[WARN]%s %s\n' "$COLOR_YELLOW" "$COLOR_RESET" "$*" >&2
+    emit_label "$COLOR_YELLOW" '[WARN]' "$*"
 }
 
+# 业务处理失败：使用 [FAIL] 但不改写程序错误状态。
+log_fail() {
+    emit_label "$COLOR_RED" '[FAIL]' "$*"
+}
+
+# 程序自身执行错误：使用 [FAIL]，并记录最近一次错误文本供退出通知使用。
 log_error() {
-    # 记录最近一次错误文本，供退出时组装通知；不输出任何配置值。
     TASK_ERROR_MSG="$*"
-    printf '%s[ERROR]%s %s\n' "$COLOR_RED" "$COLOR_RESET" "$*" >&2
+    emit_label "$COLOR_RED" '[FAIL]' "$*"
 }
 
-# 将秒数格式化为易读耗时文本（<60s 显示 "N秒"，否则显示 "N分MM秒"），与 Backup.sh 保持一致。
+# 将秒数格式化为易读耗时文本（<60s 显示 "N秒"，否则显示 "N分MM秒"），与 GitHub_Repo_Sync.sh 保持一致。
 format_duration() {
     local total_seconds="${1:-0}"
     local minutes=$((total_seconds / 60))
@@ -200,13 +242,13 @@ send_telegram_message() {
     return 0
 }
 
-# 按 Backup.sh 的版式组装并发送任务结果通知：标题 → 状态/时间/耗时/结果。
+# 按 GitHub_Repo_Sync.sh 的版式组装并发送任务结果通知：标题 → 状态/时间/耗时/结果。
 # 参数：$1 任务退出码（0=正常结束）。
 notify_task_result() {
     local rc="$1"
     local status_icon status_text message
 
-    # 与 Backup.sh 一致：只有“全部成功 / 存在失败”两种状态文案；
+    # 与 GitHub_Repo_Sync.sh 一致：只有“全部成功 / 存在失败”两种状态文案；
     # 失败与否由退出码与 TASK_ERROR_MSG 判定，失败数量体现在结果行中。
     if (( rc == 0 )) && [[ -z "$TASK_ERROR_MSG" ]]; then
         status_icon='✅'
@@ -243,23 +285,24 @@ on_script_exit() {
     exit "$rc"
 }
 
-# 打印单线分隔线。
+# 打印单线分隔线；与日志统一输出到 stderr，保证重定向时顺序稳定。
 hr() {
-    printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}"
+    printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}" >&2
 }
 
 # 打印双线分隔符。
 hreq() {
-    printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}"
+    printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}" >&2
 }
 
-# 打印启动横幅：双线 → 名称/作者（标签青色）→ 单线 → 说明（标签青色）→ 双线。
+# 打印启动横幅：双线 → 名称/作者 → 单线 → 说明 → 双线。
+# 标签统一为「名  称/作  者/说  明」六列、无冒号，值与三个脚本保持一致。
 print_script_header() {
     hreq
-    printf '%s名  称%s %s v%s\n' "$COLOR_CYAN" "$COLOR_RESET" "$SCRIPT_NAME" "$SCRIPT_VERSION"
-    printf '%s作  者%s %s\n' "$COLOR_CYAN" "$COLOR_RESET" "$SCRIPT_AUTHOR"
+    emit_label "$COLOR_CYAN" '名  称' "$SCRIPT_NAME v$SCRIPT_VERSION"
+    emit_label "$COLOR_CYAN" '作  者' "$SCRIPT_AUTHOR"
     hr
-    printf '%s说  明%s %s\n' "$COLOR_CYAN" "$COLOR_RESET" "$SCRIPT_DESCRIPTION"
+    emit_label "$COLOR_CYAN" '说  明' "$SCRIPT_DESCRIPTION"
     hreq
 }
 
@@ -384,12 +427,6 @@ collect_plugins_from_json() {
         fi
     done
     (( seen_source == 1 )) || SOURCE_NAMES+=("$subdir")
-    log_info "解析 JSON 源：$json_url"
-    if [[ -n "$subdir" ]]; then
-        log_info "子目录：$subdir"
-    else
-        log_info "子目录：（平铺到输出根目录）"
-    fi
 
     if ! json_content="$(download_to_stdout "$json_url")"; then
         log_warn "JSON 源下载失败，已跳过：$json_url"
@@ -414,17 +451,13 @@ collect_plugins_from_json() {
         count=$((count + 1))
     done <<< "$plugin_urls"
 
-    if [[ -n "$subdir" ]]; then
-        log_success "提取到 ${count} 个插件 → ${subdir}/"
-    else
-        log_success "提取到 ${count} 个插件 → 输出根目录"
-    fi
+    log_success "提取到 ${count} 个插件"
 }
 
 # 转换单个插件（在子 Shell 中执行，供并发调度）。
 # 参数：$1 表示子目录；$2 表示插件名称；$3 表示插件源 URL。
-# 输出：stdout 输出 "状态|子目录|名称" 三列，状态为 new/change/skip/fail，
-#       供 convert_all 分类统计与按来源汇总；不在终端逐条打印，避免刷屏。
+# 输出：stdout 输出 "状态|子目录|名称|失败原因" 四列，状态为 new/change/skip/fail，
+#       失败原因仅 fail 时填写，供 convert_all 统计并在汇总中展示；不在终端逐条打印，避免刷屏。
 convert_one() {
     local subdir="$1"
     local name="$2"
@@ -436,6 +469,7 @@ convert_one() {
     local had_local=0
     local rc
     local status
+    local reason=''
 
     mkdir -p "$output_dir"
 
@@ -449,12 +483,21 @@ convert_one() {
     fi
 
     # 转换结果先写入同目录临时文件，绝不先覆盖本地正式模块。
-    tmp_result="$(mktemp "${output_dir}/.${name}.XXXXXX")" || { printf 'fail|%s|%s\n' "$subdir" "$name"; return 0; }
+    tmp_result="$(mktemp "${output_dir}/.${name}.XXXXXX")" || {
+        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '临时文件创建失败'
+        return 0
+    }
 
-    if ! download_to_file "$convert_url" "$tmp_result" || ! is_valid_module "$tmp_result"; then
+    # 区分下载失败与产物无效，便于汇总时给出可排查的失败原因。
+    if ! download_to_file "$convert_url" "$tmp_result"; then
         rm -f "$tmp_result"
         # 转换失败时保留本地已有文件，不删除。
-        printf 'fail|%s|%s\n' "$subdir" "$name"
+        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '下载转换结果失败'
+        return 0
+    fi
+    if ! is_valid_module "$tmp_result"; then
+        rm -f "$tmp_result"
+        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '转换结果无效（空文件或错误页）'
         return 0
     fi
 
@@ -473,9 +516,10 @@ convert_one() {
         fi
     else
         status='fail'
+        reason='写入目标文件失败'
     fi
 
-    printf '%s|%s|%s\n' "$status" "$subdir" "$name"
+    printf '%s|%s|%s|%s\n' "$status" "$subdir" "$name" "$reason"
 }
 
 # 并发批量转换全部插件。
@@ -500,7 +544,8 @@ convert_all() {
     local -A source_change=()
     local -A source_fail=()
     local -A changed_files=()
-    local line status subdir name seen
+    local -a failed_items=()
+    local status subdir name reason seen
 
     # 创建临时目录并显式检查退出状态，避免创建失败时结果写入根目录。
     tmp_dir="$(mktemp -d)" || { log_error "创建临时目录失败"; return 1; }
@@ -508,8 +553,6 @@ convert_all() {
 
     # 异常退出时由统一的 EXIT trap 清理临时目录并发送通知。
     TASK_TMP_DIR="$tmp_dir"
-
-    log_info "开始转换：共 ${total_count} 个插件（并发 ${CONCURRENCY}）"
 
     for source_url in "${!PLUGIN_MAP[@]}"; do
         info="${PLUGIN_MAP[$source_url]}"
@@ -543,6 +586,11 @@ convert_all() {
         fi
     done
 
+    # 最后补报实际完成总数，避免只显示到 350/366 这类步长节点。
+    if (( done_count > last_report )); then
+        log_info "转换进度：${done_count} / ${total_count}"
+    fi
+
     # 建立来源顺序：优先按 JSON_SOURCES 配置顺序（SOURCE_NAMES），
     # 再补充仅出现在 PLUGIN_MAP 中的来源，兼顾直接调用 convert_all 的场景。
     local -a configured_sources=("${SOURCE_NAMES[@]:-}")
@@ -563,8 +611,8 @@ convert_all() {
         (( seen == 1 )) || source_order+=("$subdir")
     done
 
-    # 逐行解析结果："状态|子目录|名称"，累计总数、按来源分组数及变更文件清单。
-    while IFS='|' read -r status subdir name; do
+    # 逐行解析结果："状态|子目录|名称|失败原因"，累计总数、按来源分组数及变更文件清单。
+    while IFS='|' read -r status subdir name reason; do
         [[ -n "$status" ]] || continue
         case "$status" in
             new)
@@ -580,6 +628,8 @@ convert_all() {
             fail)
                 fail_count=$((fail_count + 1))
                 source_fail["$subdir"]=$(( ${source_fail["$subdir"]:-0} + 1 ))
+                [[ -n "$reason" ]] || reason='未知原因'
+                failed_items+=("${subdir}/${name}.sgmodule（${reason}）")
                 ;;
             skip)
                 skip_count=$((skip_count + 1))
@@ -612,23 +662,45 @@ convert_all() {
         done
     fi
 
-    log_success "转换完成：${TASK_SUMMARY}"
+    printf '\n' >&2
+    hreq
+    printf '转换结果汇总\n' >&2
+    hr
+    printf '新增插件：%d\n' "$new_count" >&2
+    printf '更新插件：%d\n' "$change_count" >&2
+    printf '跳过插件：%d\n' "$skip_count" >&2
+    printf '失败插件：%d\n' "$fail_count" >&2
+    # 存在失败时列出失败插件名称与原因；无失败时不显示失败详情。
+    if (( ${#failed_items[@]} > 0 )); then
+        local item
+        for item in "${failed_items[@]}"; do
+            log_fail "${item}"
+        done
+    fi
+    hr
+    if (( fail_count > 0 )); then
+        log_warn "转换结束，存在 ${fail_count} 个失败项目"
+    else
+        log_success "转换完成"
+    fi
     log_info "输出目录：${OUTPUT_DIR}/"
+    hreq
 }
 
 # 主入口：加载配置、解析插件列表并批量转换。
 main() {
-    local script_dir
     local env_file
     local total
     local json_url
+    local entry_trim
+    local source_total=0
+    local source_index=0
+    local subdir_display
 
-    # 任务计时起点，供结束通知的“耗时”字段使用（与 Backup.sh 一致）。
+    # 任务计时起点，供结束通知的“耗时”字段使用（与 GitHub_Repo_Sync.sh 一致）。
     SECONDS=0
 
-    # 基于 BASH_SOURCE 定位脚本目录，显式检查失败（否则无法加载同目录 .env）。
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || { log_error "无法定位脚本目录"; return 1; }
-    env_file="${script_dir}/.env"
+    env_file="${SCRIPT_DIR}/.env"
 
     setup_colors
 
@@ -697,9 +769,20 @@ main() {
     log_info "Script-Hub：$SCRIPT_HUB_URL"
     log_info "输出目录：$OUTPUT_DIR"
     log_info "下载工具：$DOWNLOADER"
-    printf '\n'
+    printf '\n' >&2
 
-    local entry custom_subdir
+    # 有效 JSON 源总数用于自动编号，注释与空行不计入，数量不写死。
+    local entry
+    for entry in "${JSON_SOURCES[@]}"; do
+        entry_trim="${entry#"${entry%%[![:space:]]*}"}"
+        entry_trim="${entry_trim%"${entry_trim##*[![:space:]]}"}"
+        if [[ -z "$entry_trim" || "$entry_trim" == \#* ]]; then
+            continue
+        fi
+        source_total=$((source_total + 1))
+    done
+
+    local custom_subdir
     for entry in "${JSON_SOURCES[@]}"; do
         # 去除首尾空白，使用参数展开避免 xargs 对含引号 URL 解析失败。
         entry="${entry#"${entry%%[![:space:]]*}"}"
@@ -720,6 +803,25 @@ main() {
         json_url="${json_url%"${json_url##*[![:space:]]}"}"
         [[ -z "$json_url" ]] && { log_warn "JSON 源地址为空，已跳过：$entry"; continue; }
 
+        source_index=$((source_index + 1))
+
+        # 展示用子目录，与 collect_plugins_from_json 内部规则保持一致。
+        if [[ "$entry" == *"|"* ]]; then
+            subdir_display="$custom_subdir"
+            [[ -n "$subdir_display" ]] || subdir_display='（平铺到输出根目录）'
+        else
+            subdir_display="$(get_domain "$json_url")"
+        fi
+
+        # 数据源之间用一个空行区分，首个数据源前不额外空行。
+        if (( source_index > 1 )); then
+            printf '\n' >&2
+        fi
+        printf '[%d/%d]\n' "$source_index" "$source_total" >&2
+        emit_label "$COLOR_CYAN" '数  据 源' "$json_url"
+        emit_label "$COLOR_CYAN" '子  目 录' "$subdir_display"
+        log_info "正在解析 JSON 源"
+
         if [[ "$entry" == *"|"* ]]; then
             collect_plugins_from_json "$json_url" "$custom_subdir"
         else
@@ -732,15 +834,32 @@ main() {
     for _ in "${PLUGIN_MAP[@]}"; do
         total=$((total + 1))
     done
-    printf '\n'
-    log_info "共 ${total} 个插件待转换（并发 ${CONCURRENCY}）"
-    printf '\n'
 
+    # 无待转换插件：给出明确提示，不进入转换阶段。
     if (( total == 0 )); then
-        log_warn "没有需要转换的插件，退出。"
+        printf '\n' >&2
+        hreq
+        printf '转换结果汇总\n' >&2
+        hr
+        printf '新增插件：0\n' >&2
+        printf '更新插件：0\n' >&2
+        printf '跳过插件：0\n' >&2
+        printf '失败插件：0\n' >&2
+        hr
+        log_success '没有需要转换的插件，任务完成'
+        log_info "输出目录：${OUTPUT_DIR}/"
+        hreq
         TASK_SUMMARY="共 0 个插件，无需转换"
         return 0
     fi
+
+    printf '\n' >&2
+    hreq
+    printf '开始转换\n' >&2
+    hr
+    log_info "待转换插件：${total}"
+    log_info "并发数量：${CONCURRENCY}"
+    log_info "正在执行增量转换"
 
     convert_all
 }
