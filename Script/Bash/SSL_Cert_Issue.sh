@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 
 # --------------------------------------------------
-# name   : ssl.sh
+# name   : SSL_Cert_Issue.sh
 # desc   : 基于 acme.sh + Cloudflare DNS 的 SSL 证书一键申请（DNS-01 验证）
-# date   : 2026-11-30 17:06:00
+# date   : 2026-12-01 19:26:00
 # author : ChatGPT JK789
-# ver    : 0.3.3
+# ver    : 0.3.4
 # --------------------------------------------------
 
 # 必须用 bash 运行：dash 等 shell 不支持 pipefail / [[ ]] / =~ 等语法。
 # 本段使用 POSIX 兼容写法，确保在非 bash 环境下也能输出友好提示后退出。
 if [ -z "${BASH_VERSION:-}" ]; then
-    printf '%s\n' '[错误] 请使用 bash 运行本脚本: bash ssl.sh' >&2
+    printf '%s\n' '[错误] 请使用 bash 运行本脚本: bash SSL_Cert_Issue.sh' >&2
     exit 1
 fi
 
@@ -31,7 +31,7 @@ fi
 
 # 声明当前脚本版本。
 # 必须与文件头 ver 完全一致，供 --version 与启动标题统一读取。
-readonly SCRIPT_VERSION="0.3.3"
+readonly SCRIPT_VERSION="0.3.4"
 
 # 私钥必须在创建瞬间就是 600：--install-cert 落盘后再 chmod 存在 644 的窗口期。
 umask 077
@@ -175,7 +175,7 @@ parse_args() {
             return 0
             ;;
         -v|--version)
-            printf '%s\n' "ssl.sh v${SCRIPT_VERSION}"
+            printf '%s\n' "SSL_Cert_Issue.sh v${SCRIPT_VERSION}"
             exit 0
             ;;
         -h|--help)

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 
 # --------------------------------------------------
-# name   : convert.sh
+# name   : Loon_Plugin_Convert.sh
 # desc   : 批量将 Loon 插件转换为 Surge 模块，支持多 JSON 订阅源、并发与增量转换
-# date   : 2026-11-30 17:06:00
+# date   : 2026-12-01 19:26:00
 # author : ChatGPT JK789
-# ver    : 2.4.5
+# ver    : 2.4.6
 # --------------------------------------------------
 
 # 启用 Bash 严格模式。
@@ -32,7 +32,7 @@ if (( EUID != 0 )); then
 fi
 
 # 声明当前脚本版本，须与文件头 ver 一致，供启动标题读取。
-readonly SCRIPT_VERSION="2.4.5"
+readonly SCRIPT_VERSION="2.4.6"
 
 # 脚本所在目录，三个运维脚本统一从此处读取 .env。
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || {
