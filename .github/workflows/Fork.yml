@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-03 20:50:01
+# date   : 2026-12-03 20:52:08
 # author : ChatGPT JK789
-# ver    : 0.1.10
+# ver    : 0.1.11
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -55,8 +55,8 @@ jobs:
 
     steps:
       - name: 记录开始时间
-        # github context 不含 run_started_at，引用不存在属性得到空串，会导致耗时恒为 0。
-        # 在 job 起点记录 epoch，供末尾计算 job 内耗时。
+        # github context 不含 run_started_at，引用该属性得到空串，而 date -d "" 解析为今日零点，
+        # 耗时因此变成"当日已过秒数"（曾报出 68121 秒 = 18:55:21）。改在 job 起点记录 epoch。
         run: echo "START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: 检出上游仓库
