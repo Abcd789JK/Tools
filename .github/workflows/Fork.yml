@@ -21,9 +21,8 @@ permissions:
   contents: write
   actions: write
 
-# 防止同一仓库内定时任务与手动触发并发导致 push 冲突。
-# 注意：concurrency group 只在单个仓库内生效。Auto-Update.yml 位于另一账户的另一仓库，
-# 两者的 ruleset-sync 互不影响，不能依赖它做跨账户互斥；跨写冲突由推送重试兜底。
+# concurrency group 按仓库隔离，仅防止本仓库内定时任务与手动触发并发导致 push 冲突；
+# 跨仓库写冲突由推送重试兜底。
 concurrency:
   group: ruleset-sync
   cancel-in-progress: false

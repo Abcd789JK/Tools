@@ -8,7 +8,7 @@
 # ver    : 2.5.3
 # --------------------------------------------------
 
-# 与 install.sh 共用 68 个同名函数，改动需同步两份；
+# 与 install.sh 共用 65 个同名函数，改动需同步两份；
 # main / print_header 因入口职责不同各自实现，不参与同步。
 # 维护规则：beta 为唯一源，正式版（mihomo/）由 sync-mihomo.sh 自动生成，请勿直接修改正式版；
 # 两者差异只允许是版本号与仓库路径（beta 路径含 _beta，正式版不含）。
@@ -756,7 +756,7 @@ detect_channel() { # $1=版本号
 }
 
 # 版本通道 → 中文名。
-channel_name() { # $1=通道 → 中文名
+channel_name() { # $1=alpha|stable
     [[ "$1" == "alpha" ]] && printf '测试版' || printf '正式版'
 }
 
@@ -778,7 +778,6 @@ fetch_alpha_version() { # --fail + 格式校验
 # 正式版版本号：优先 api.github.com 的 tag_name（v1.19.32 → 1.19.32）；
 # 该域名在部分网络下不可达且未认证请求有 60 次/时限流，故增加。
 # releases/latest 的 302 Location 兜底（走 github.com 本体，镜像可代理）。
-# 获取正式版版本号。
 fetch_latest_version() { # 校验 null 与空值
     local v raw resolved tag m
     if resolved=$(resolve_url "$MIHOMO_API" 2>/dev/null); then
@@ -2197,7 +2196,7 @@ reinstall_mihomo() {
         # 否则机器处于"有服务单元、无可用二进制"的状态，重启后自启必然失败
         if [[ -d "$old" ]]; then
             if [[ -d "$ROOT_DIR" ]]; then
-                # 清理半成品目录：失败时下面的 mv 会失败并走手动恢复分支，错误信息不会丢失。
+                # 清理安装器留下的半成品目录，使后续 mv 可将旧安装移回原路径。
                 rm -rf -- "$ROOT_DIR" || true
             fi
             if mv -f -- "$old" "$ROOT_DIR"; then
@@ -2249,8 +2248,7 @@ binary_asset_url() { # $1=资产文件名
     fi
 }
 
-# 下载指定通道的内核并替换：校验 → 自检 → 停服替换 → 启动失败回滚。
-# 下载并校验 mihomo 二进制，解压到安装目录。
+# 按全局 channel 获取版本号，下载并校验资产后解压到安装目录。
 # 依赖全局 channel / arch_raw；成功时写入全局 version 与 base（资产名），返回 0
 fetch_mihomo_binary() {
     local -a cands=()
@@ -2273,7 +2271,7 @@ fetch_mihomo_binary() {
         return 1
     fi
 
-    # 逐个候选探测：应对 mips 浮点变体、loong64 ABI 等无法从 uname 判定的差异
+    # amd64 有 compatible 与普通变体，逐个探测资产是否存在。
     for c in "${cands[@]}"; do
         url=$(binary_asset_url "${c}.gz")
         if probe_asset "$url" || probe_asset "${MIRRORS[0]}/${url}"; then
@@ -2337,7 +2335,7 @@ download_and_install() { # $1=alpha|stable
     check_network
     fetch_mihomo_binary || return 1
 
-    # 停服务 → 备份 → 替换 → 启动 → 失败回滚
+    # 备份 → 停服务 → 替换 → 启动 → 失败回滚
     bak="${BIN_FILE}.bak"
     cp -f -- "$BIN_FILE" "$bak" || { log_error "备份现有二进制失败"; return 1; }
     service_do stop >/dev/null 2>&1 || true
@@ -2862,7 +2860,6 @@ menu() {
         hreq
 
         read_input input "${COLOR_CYAN}请输入上面选项: ${COLOR_RESET}"
-        # 20/30 分别是 10（配置管理）/ 11（查看日志）的快捷别名，保留既有输入习惯
         case "$input" in
             1)  reinstall_mihomo        || true ;;
             2)  update_mihomo           || true ;;

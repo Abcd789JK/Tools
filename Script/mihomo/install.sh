@@ -8,7 +8,7 @@
 # ver    : 2.5.3
 # --------------------------------------------------
 
-# 与 mihomo.sh 共用 68 个同名函数，改动需同步两份；
+# 与 mihomo.sh 共用 65 个同名函数，改动需同步两份；
 # main / usage / print_header 因入口职责不同各自实现，不参与同步。
 # 维护规则：beta 为唯一源，正式版（mihomo/）由 sync-mihomo.sh 自动生成，请勿直接修改正式版；
 # 两者差异只允许是版本号与仓库路径（beta 路径含 _beta，正式版不含）。
@@ -469,7 +469,6 @@ install_dependencies() {
 # 上层只描述"要什么"，不关心"用什么"。
 # curl / wget 都不自动安装——用户能把脚本取回来，说明至少有一个；
 # 两个都没有时由 require_downloader 提前中止并给出安装命令。
-# 有 curl 时走 curl 分支，保留原有的重试与超时策略。
 
 # 取回内容写到标准输出：$1=URL $2=连接超时 $3=总超时。
 http_get() {
@@ -895,7 +894,7 @@ valid_version() {
 }
 
 # 版本通道 → 中文名。
-channel_name() { # $1=通道 → 中文名
+channel_name() { # $1=alpha|stable
     [[ "$1" == "alpha" ]] && printf '测试版' || printf '正式版'
 }
 
@@ -917,7 +916,6 @@ fetch_alpha_version() { # --fail + 格式校验
 # 正式版版本号：优先 api.github.com 的 tag_name（v1.19.32 → 1.19.32）；
 # 该域名在部分网络下不可达且未认证请求有 60 次/时限流，故增加。
 # releases/latest 的 302 Location 兜底（走 github.com 本体，镜像可代理）。
-# 获取正式版版本号。
 fetch_latest_version() { # 校验 null 与空值
     local v raw resolved tag m
     if resolved=$(resolve_url "$MIHOMO_API" 2>/dev/null); then
@@ -1105,8 +1103,7 @@ install_binary() { # $1=新二进制路径
     printf '%s\n' "$version" >"$VERSION_FILE"
 }
 
-# 下载、校验并安装 mihomo 内核。
-# 下载并校验 mihomo 二进制，解压到安装目录。
+# 按全局 channel 获取版本号，下载并校验资产后解压到安装目录。
 # 依赖全局 channel / arch_raw；成功时写入全局 version 与 base（资产名），返回 0
 fetch_mihomo_binary() {
     local -a cands=()
@@ -1129,7 +1126,7 @@ fetch_mihomo_binary() {
         return 1
     fi
 
-    # 逐个候选探测：应对 mips 浮点变体、loong64 ABI 等无法从 uname 判定的差异
+    # amd64 有 compatible 与普通变体，逐个探测资产是否存在。
     for c in "${cands[@]}"; do
         url=$(binary_asset_url "${c}.gz")
         if probe_asset "$url" || probe_asset "${MIRRORS[0]}/${url}"; then

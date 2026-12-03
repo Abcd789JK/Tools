@@ -393,7 +393,6 @@ is_sensitive_path() {
 # 参数：$1 仓库别名，$2 仓库目录，$3 目标推送分支。
 # stdout：本次处理结果文本（无本地变更 / 已提交并推送本地变更 / 已提交本地变更（未推送））。
 # 副作用：修改 .git 索引、创建提交、向远端推送。
-# 实现与 GitHub_Repo_Sync_Win.sh 保持一致（参考其提交/推送流程），仅不含文件头日期更新。
 commit_local_changes() {
     local repo_alias="${1:?缺少仓库别名}"
     local project_dir="${2:?缺少仓库目录}"
