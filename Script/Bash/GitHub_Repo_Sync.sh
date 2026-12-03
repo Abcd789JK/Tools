@@ -3,9 +3,9 @@
 # --------------------------------------------------
 # name   : GitHub_Repo_Sync.sh
 # desc   : Linux 版 GitHub 仓库双向同步脚本，拉取远程更新并提交推送本地变更
-# date   : 2026-12-01 19:33:34
+# date   : 2026-12-03 20:22:40
 # author : ChatGPT JK789
-# ver    : 0.6.2
+# ver    : 0.6.3
 # --------------------------------------------------
 
 # 解释器守卫：必须早于 set -u 等 Bash 专有选项，给出可读错误提示。
@@ -47,7 +47,7 @@ if (( EUID != 0 )); then
 fi
 
 # 声明当前脚本版本。
-readonly SCRIPT_VERSION="0.6.2"
+readonly SCRIPT_VERSION="0.6.3"
 
 # 脚本加载含凭据的 .env，收紧默认文件权限，避免新建文件被 group/other 读取。
 umask 077
