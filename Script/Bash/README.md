@@ -20,7 +20,7 @@
 
 ### GitHub_Repo_Sync.sh / GitHub_Repo_Sync_Win.sh
 
-批量拉取 GitHub 仓库更新；检测到本地变更时按明确路径暂存、提交，并按每个仓库配置的目标分支推送；Linux 版有更新时打包 `tar.gz` 备份并通过 Telegram 通知结果。
+批量拉取 GitHub 仓库更新；本地目录缺失时自动克隆（Windows 版按目标分支检出）；检测到本地变更时按明确路径暂存、提交，并按每个仓库配置的目标分支推送；Linux 版有更新时打包 `tar.gz` 备份并通过 Telegram 通知结果。
 
 - `bash GitHub_Repo_Sync.sh --help`：Linux 专用，需 root 权限；配置从脚本同目录 `.env` 读取；支持 `AUTO_PUSH=0` 只提交不推送。
 - `bash GitHub_Repo_Sync_Win.sh --help`：Windows Git Bash 专用；配置从脚本同目录 `.env` 读取；同时更新脚本文件头日期。
@@ -45,7 +45,7 @@ bash GitHub_Repo_Sync_Win.sh --menu       # 兼容参数，等价于上一条；
 
 四段含义依次为**项目名称（日志别名）、远程仓库地址、本地仓库路径、目标分支**；顺序不可调整，以保持旧三列配置兼容。可直接参考 `.env.example` 中的 Linux / Windows 两套完整示例。
 
-执行流程：逐个仓库校验目标分支 → `fetch` → 按远程默认分支比较并拉取 → 检测本地变更、按明确路径暂存并提交（说明格式 `chore: auto sync YYYY-MM-DD HH:MM:SS`）→ 推送保护 → `git push origin <目标分支>`；Windows 版推送后复核 HEAD，Linux 版有更新时再打包备份并发送通知。
+执行流程：逐个仓库检查本地目录（缺失时自动克隆，Windows 版用 `git clone -b <目标分支>` 并跳过首次拉取） → 校验目标分支 → `fetch` → 按远程默认分支比较并拉取 → 检测本地变更、按明确路径暂存并提交（说明格式 `chore: auto sync YYYY-MM-DD HH:MM:SS`）→ 推送保护 → `git push origin <目标分支>`；Windows 版推送后复核 HEAD，Linux 版有更新时再打包备份并发送通知。
 
 两个脚本的终端输出布局、文案与状态标识完全一致，每个仓库依次显示自动计算的 `[序号/总数]`、`仓  库 账户名 / 仓库名`、`分  支 <目标分支>`，随后是固定步骤日志。状态标识固定为 `[INFO]`（蓝）、`[ OK ]`（绿）、`[SKIP]`（灰）、`[WARN]`（黄）、`[FAIL]`（红），标签统一占 6 个终端显示列、后接一个空格，正文同列开始；不支持颜色或设置 `NO_COLOR` 的终端自动降级为纯文本，ANSI 颜色码不参与对齐计算。末尾输出「执行结果汇总」，统计仓库总数、成功处理、安全跳过与执行失败，存在跳过或失败时不会显示成全部成功。同名账户由「账户名 / 仓库名」中的仓库名区分。
 
@@ -57,6 +57,7 @@ bash GitHub_Repo_Sync_Win.sh --menu       # 兼容参数，等价于上一条；
 | `AUTO_PUSH` | 未配置或不为 `0` 时推送；设为 `0` 时只提交不推送 |
 | 提交身份 | 写入**仓库本地**配置的 `github-actions[bot]` |
 | 远程地址 | 由 `.env` 提供并写入仓库的 `origin`（已有 `origin` 会被改写为该配置值） |
+| 本地仓库缺失 | 两个脚本都自动 `git clone`。Windows 版按目标分支检出（`-b`）；目录已存在但非空且非 Git 仓库时拒绝克隆并报失败 |
 | 敏感文件 | 仅按**文件名**拦截 `.env`、私钥、证书、凭据类文件；命中即停止该仓库的提交 |
 
 > Linux 旧版使用的脚本目录 `.ssh/.env` 需迁移到脚本同目录 `.env`；各脚本现在统一读取该文件。

@@ -3,9 +3,9 @@
 # --------------------------------------------------
 # name   : GitHub_Repo_Sync_Win.sh
 # desc   : Windows 版 GitHub 仓库双向同步脚本，拉取远程更新并提交推送本地变更
-# date   : 2026-11-30 15:57:25
+# date   : 2026-12-03 11:05:23
 # author : ChatGPT JK789
-# ver    : 0.8.2
+# ver    : 0.9.0
 # --------------------------------------------------
 
 # 解释器守卫：必须早于 set -u 等 Bash 专有选项，给出可读错误提示。
@@ -36,7 +36,7 @@ if (( IS_WIN == 0 )); then
 fi
 
 # 声明当前脚本版本。
-readonly SCRIPT_VERSION="0.8.2"
+readonly SCRIPT_VERSION="0.9.0"
 
 # 脚本加载含凭据的 .env，收紧默认文件权限，避免新建文件被 group/other 读取。
 umask 077
@@ -207,8 +207,9 @@ show_help() {
       --menu       兼容参数，等价于无参数运行（不显示菜单、不等待输入）
 
 说明：
-  无参数运行时按配置批量同步全部仓库：拉取远程更新，检测到本地变更后
-  自动提交，再经统一推送保护推送到配置的目标分支，同时更新文件头日期。
+  无参数运行时按配置批量同步全部仓库：本地目录缺失时按目标分支自动克隆，
+  已存在仓库则拉取远程更新，检测到本地变更后自动提交，再经统一推送保护
+  推送到配置的目标分支，同时更新文件头日期。
   不弹出菜单、不等待输入，可供定时任务调用；在 Windows Git Bash 环境运行。
 
 配置（同目录 .env 中的 ACCOUNTS，每行一个仓库）：
@@ -228,7 +229,8 @@ show_help() {
   禁止推送并明确报错；不切换分支、不创建远程分支、不改写历史。
   同时检查工作区、index.lock、未完成操作与远程分支关系；只允许
   git push origin <目标分支>，推送后复核 HEAD 一致。
-  拉取仍按远程默认分支进行，工作区不干净或远程领先/分叉均停止。
+  已有仓库的拉取仍按远程默认分支进行，工作区不干净或远程领先/分叉均停止；
+  新克隆仓库直接按目标分支检出，不额外拉取默认分支。
 EOF
 }
 
@@ -637,16 +639,33 @@ process_repo() {
     log_info "开始处理仓库"
 
     REPO_RESULT='success'
+    local just_cloned=0
+
+    # 本地仓库不存在时先克隆（原 Windows 版为跳过，现与 Linux 版对齐）。
+    # 用 -b 指定目标分支：beta/work 等多分支目录一次到位，避免克隆后落在默认分支被分支保护跳过。
+    # 新克隆仓库无历史、无未推送提交，不属于"自动切换分支"，不违反分支保护原则。
+    if [[ ! -d "$project_dir/.git" ]]; then
+        # 目录已存在且非空但不是 Git 仓库时 git clone 会失败，先给出明确诊断，避免覆盖。
+        if [[ -d "$project_dir" ]] && [[ -n "$(ls -A "$project_dir" 2>/dev/null)" ]]; then
+            log_error "本地目录已存在且非空但不是 Git 仓库，拒绝克隆：$project_dir"
+            REPO_RESULT='failed'
+            return 1
+        fi
+        log_info "本地仓库不存在，正在克隆（目标分支 ${push_branch}）"
+        if ! git clone -b "$push_branch" "$repo_url" "$project_dir"; then
+            log_error "仓库克隆失败：$repo_url（目标分支 ${push_branch}）"
+            REPO_RESULT='failed'
+            return 1
+        fi
+        log_debug "仓库克隆完成：$project_dir"
+        just_cloned=1
+    else
+        log_debug "本地仓库已存在：$project_dir"
+    fi
 
     # 强制目标分支保护：必须在任何 Git 写操作之前完成检查。
     # 只看当前实际检出的分支名，与配置的目标分支严格比对；不符时安全跳过，
-    # 以 0 返回保持既有跳过语义。尚未成为 Git 仓库的目录同样按保护原则跳过。
-    if [[ ! -d "$project_dir/.git" ]]; then
-        log_warn "当前目录不是 Git 仓库，无法确认检出分支为 ${push_branch}"
-        log_skip "已跳过该仓库，未执行推送"
-        REPO_RESULT='skipped'
-        return 0
-    fi
+    # 以 0 返回保持既有跳过语义。
     local checked_branch
     if ! checked_branch="$(git -C "$project_dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || [[ -z "$checked_branch" ]]; then
         log_warn "Detached HEAD 或无法读取分支，与目标分支 ${push_branch} 不一致"
@@ -690,7 +709,11 @@ process_repo() {
     local local_commit remote_commit
     local_commit=$(git -C "$project_dir" rev-parse HEAD 2>/dev/null || printf '')
     remote_commit=$(git -C "$project_dir" rev-parse "origin/$default_branch" 2>/dev/null || printf '')
-    if [[ -n "$remote_commit" && "$local_commit" != "$remote_commit" ]]; then
+    # 新克隆仓库已按目标分支取得最新快照，且默认分支可能≠目标分支（如 beta/work），
+    # 此时按默认分支拉取会把另一分支的历史 rebase 进来，故跳过拉取。
+    if (( just_cloned == 1 )); then
+        log_debug "新克隆仓库，跳过按默认分支拉取：$default_branch"
+    elif [[ -n "$remote_commit" && "$local_commit" != "$remote_commit" ]]; then
         log_debug "检测到远程更新，正在拉取"
         if ! git -C "$project_dir" pull --rebase --autostash origin "$default_branch"; then
             log_error "拉取远程更新失败：$repo_alias"
