@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-03 20:21:31
+# date   : 2026-12-03 20:50:01
 # author : ChatGPT JK789
-# ver    : 0.1.9
+# ver    : 0.1.10
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -54,6 +54,11 @@ jobs:
     timeout-minutes: 45
 
     steps:
+      - name: 记录开始时间
+        # github context 不含 run_started_at，引用不存在属性得到空串，会导致耗时恒为 0。
+        # 在 job 起点记录 epoch，供末尾计算 job 内耗时。
+        run: echo "START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: 检出上游仓库
         # 固定完整 Commit SHA，避免 tag 被移动后执行未审查的代码。
         # 行尾版本注释是 Dependabot 识别 SHA 版本的唯一依据，不得删除。
@@ -299,10 +304,10 @@ jobs:
 
           echo "time=$(date +'%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"
 
-          # 计算运行耗时（秒）：从运行开始到当前，含排队时间；epoch 相减与时区无关，解析异常时兜底为 0
-          start_epoch="$(date -d "${{ github.run_started_at }}" +%s 2>/dev/null || echo "")"
-          if [[ -n "${start_epoch}" ]]; then
-              elapsed=$(( $(date +%s) - start_epoch ))
+          # 计算 job 内耗时（秒）：由起点步骤写入的 START_EPOCH 与当前时间相减，不含排队时间。
+          # START_EPOCH 缺失或解析异常时兜底为 0。
+          if [[ -n "${START_EPOCH:-}" ]] && [[ "$START_EPOCH" =~ ^[0-9]+$ ]]; then
+              elapsed=$(( $(date +%s) - START_EPOCH ))
               if (( elapsed < 0 )); then elapsed=0; fi
           else
               elapsed=0
