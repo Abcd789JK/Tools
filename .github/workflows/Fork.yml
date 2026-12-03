@@ -16,10 +16,9 @@ on:
     - cron: '15 */12 * * *'
 
 # ---------- 权限与并发 ----------
-# 显式声明最小权限：push 需要 contents:write，清理历史运行需要 actions:write
+# workflow 级仅授予只读权限；需要写权限的 job 在各自范围内单独声明。
 permissions:
-  contents: write
-  actions: write
+  contents: read
 
 # concurrency group 按仓库隔离，仅防止本仓库内定时任务与手动触发并发导致 push 冲突；
 # 跨仓库写冲突由推送重试兜底。
@@ -37,16 +36,21 @@ env:
   TZ: Asia/Hong_Kong
   UPSTREAM_REPO: Abcd789JK/Tools
   UPSTREAM_BRANCH: main
-  # 环境变量只能是字符串，供 xargs -P 使用，转换为整数由 xargs 自行处理
+  # 环境变量只能是字符串，供 xargs -P 使用，转换为整数由 xargs 自行处理。
+  # 36 个文件按并发 8 分 5 批，单文件最坏 90s + 重试约 6 分钟，总耗时仍在超时内；
+  # 提高并发会增加上游限流风险，故不启用更大队列。
   DOWNLOAD_PARALLEL: '8'
 
 # ---------- 任务 ----------
 jobs:
   git-mihomo:
     runs-on: ubuntu-24.04
+    # checkout 与推送规则提交需要仓库写权限；其余权限继承 workflow 级的只读设置。
+    permissions:
+      contents: write
     # 36 个文件、并发 8，单文件 curl max-time 90s + retry 3 最坏约 6 分钟，
     # 5 轮最坏约 30 分钟。timeout 必须大于该最坏值：job 超时被强杀时，
-    # if: always() 的后续步骤不会执行，通知与清理都会丢失。
+    # 本 job 内 if: always() 的通知步骤不会执行；清理已拆到独立 job，不受影响。
     timeout-minutes: 45
 
     steps:
@@ -168,16 +172,26 @@ jobs:
           )
 
           echo "开始并发下载（并行度 ${DOWNLOAD_PARALLEL}）……"
-          # xargs 在有失败项时返回 123，这里用 || true 吞掉，改为按日志统计。
           # 单引号是必要的：$1 由子 bash 自行展开，外层 shell 不得提前插值。
           # shellcheck disable=SC2016
+          xargs_rc=0
           xargs -r -d '\n' -P "${DOWNLOAD_PARALLEL}" -n 1 \
-              bash -c 'fetch_one "$1"' _ < "$manifest" || true
+              bash -c 'fetch_one "$1"' _ < "$manifest" || xargs_rc=$?
 
           failures=$(wc -l < "$fail_log" | tr -d ' ')
           total=$(wc -l < "$manifest" | tr -d ' ')
           # 必须在可能的 exit 之前写入：否则中止时通知只能拿到默认值 0，掩盖真实失败数。
           echo "failures=${failures}" >> "$GITHUB_ENV"
+
+          # xargs 退出码 0 表示全部成功；123 表示至少一个子命令返回 1-125，
+          # 这类失败已逐条写入 fail_log，按日志统计即可。
+          # 124/125/126/127 等表示子进程被信号终止、无法调用或 xargs 自身故障，
+          # 此时 fail_log 可能不完整，不能按日志判定，必须中止。
+          if (( xargs_rc != 0 && xargs_rc != 123 )); then
+              echo "::error::下载调度异常，xargs 退出码 ${xargs_rc}；已完成 ${failures}/${total} 个失败记录"
+              exit 1
+          fi
+
           if [[ "$failures" -gt 0 ]]; then
               echo "::warning::共有 ${failures}/${total} 个上游文件下载失败"
               awk -F'\t' '{printf "  - %s (%s)\n", $1, $3}' "$fail_log"
@@ -235,10 +249,12 @@ jobs:
 
           echo "changed=true" >> "$GITHUB_ENV"
 
-          # 用 awk 统计，避免 grep 无匹配时返回 1 触发 pipefail
-          added="$(git diff --cached --name-status | awk '$1=="A"' | wc -l | tr -d ' ')"
-          modified="$(git diff --cached --name-status | awk '$1=="M"' | wc -l | tr -d ' ')"
-          deleted="$(git diff --cached --name-status | awk '$1=="D"' | wc -l | tr -d ' ')"
+          # 用 --no-renames 把重命名拆为 D + A，避免 R100 状态落入统计盲区。
+          # 用 awk 统计，避免 grep 无匹配时返回 1 触发 pipefail。
+          name_status="$(git diff --cached --name-status --no-renames)"
+          added="$(awk -F'\t' '$1=="A"' <<< "$name_status" | wc -l | tr -d ' ')"
+          modified="$(awk -F'\t' '$1=="M"' <<< "$name_status" | wc -l | tr -d ' ')"
+          deleted="$(awk -F'\t' '$1=="D"' <<< "$name_status" | wc -l | tr -d ' ')"
           {
               echo "added=${added}"
               echo "modified=${modified}"
@@ -276,6 +292,8 @@ jobs:
           echo "规则同步并推送成功"
 
       - name: 设置时间与变更信息
+        # 失败路径也需执行，否则通知中的时间与耗时显示为默认值。
+        if: always()
         run: |
           set -Eeuo pipefail
 
@@ -294,8 +312,8 @@ jobs:
           if [[ "${changed:-false}" == "true" ]]; then
               {
                   echo "diff_text<<__EOF__"
-                  echo "📈 <b>变更详细</b>"
-                  echo "✏️ 更新：${modified:-0}"
+                  echo "📈 <b>变更统计</b>"
+                  echo "新增 ${added:-0} / 修改 ${modified:-0} / 删除 ${deleted:-0}"
                   echo ""
                   echo "📂 <b>变更文件</b>"
                   echo "<pre>${files:-}</pre>"
@@ -329,13 +347,24 @@ jobs:
 
             ${{ env.diff_text }}
 
+  cleanup-runs:
+    needs: git-mihomo
+    if: always()
+    runs-on: ubuntu-24.04
+    # 清理运行记录只需 actions:write 与 contents:read，与主 job 的写权限隔离。
+    permissions:
+      actions: write
+      contents: read
+    steps:
       - name: 清理旧工作流运行记录
-        if: always()
         # 固定到 v2.1.0 的完整 Commit SHA：该 Action 持有 actions:write，
         # 跟随可变分支等于把删除权限交给可被上游随时改写的内容。
         # 行尾版本注释供 Dependabot 识别与更新。
         uses: Mattraks/delete-workflow-runs@b3018382ca039b53d238908238bd35d1fb14f8ee # v2.1.0
         with:
+          token: ${{ github.token }}
+          # 仅清理本 workflow 的运行记录；省略此参数会删除仓库所有 workflow 的历史。
+          delete_workflow_pattern: Fork.yml
           # 保留 7 天运行记录用于回溯失败原因；设为 0 会删除全部历史，
           # 只剩 keep_minimum_runs 兜底，排查问题时无据可查。
           retain_days: 7
