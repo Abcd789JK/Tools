@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-04 10:35:47
+# date   : 2026-12-04 10:41:19
 # author : ChatGPT JK789
-# ver    : 0.1.12
+# ver    : 0.1.13
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -16,12 +16,11 @@ on:
     - cron: '15 */12 * * *'
 
 # ---------- 权限与并发 ----------
-# workflow 级仅授予只读权限；需要写权限的 job 在各自范围内单独声明。
-permissions:
-  contents: read
+# 默认禁用全部权限；每个 Job 仅声明自身需要的权限。
+permissions: {}
 
-# concurrency group 按仓库隔离，仅防止本仓库内定时任务与手动触发并发导致 push 冲突；
-# 跨仓库写冲突由推送重试兜底。
+# 防止定时任务与手动触发并发导致 push 冲突。
+# concurrency group 只在单个仓库内生效，不提供跨仓库互斥。
 concurrency:
   group: ruleset-sync
   cancel-in-progress: false
@@ -43,21 +42,30 @@ env:
 
 # ---------- 任务 ----------
 jobs:
-  git-mihomo:
+  # 拉取并提交规则。仅此 Job 需要写入仓库内容。
+  sync:
     runs-on: ubuntu-24.04
-    # checkout 与推送规则提交需要仓库写权限；其余权限继承 workflow 级的只读设置。
     permissions:
       contents: write
     # 36 个文件、并发 8，单文件 curl max-time 90s + retry 3 最坏约 6 分钟，
-    # 5 轮最坏约 30 分钟。timeout 必须大于该最坏值：job 超时被强杀时，
-    # 本 job 内 if: always() 的通知步骤不会执行；清理已拆到独立 job，不受影响。
+    # 5 轮最坏约 30 分钟。timeout 必须大于该最坏值。
+    # 通知与清理已拆为独立 Job，本 Job 超时也不会丢失通知与清理。
     timeout-minutes: 45
-
+    outputs:
+      changed: ${{ steps.collect.outputs.changed }}
+      added: ${{ steps.collect.outputs.added }}
+      modified: ${{ steps.collect.outputs.modified }}
+      deleted: ${{ steps.collect.outputs.deleted }}
+      files: ${{ steps.collect.outputs.files }}
+      failures: ${{ steps.collect.outputs.failures }}
+      pushed: ${{ steps.collect.outputs.pushed }}
+      elapsed: ${{ steps.collect.outputs.elapsed }}
     steps:
-      - name: 记录开始时间
-        # github context 不含 run_started_at，引用该属性得到空串，而 date -d "" 解析为今日零点，
-        # 耗时因此变成"当日已过秒数"（曾报出 68121 秒 = 18:55:21）。改在 job 起点记录 epoch。
-        run: echo "START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      # github context 没有 run_started_at。该表达式为空时，date -d "" 会解析为当天 00:00，
+      # 耗时变成“当日已过秒数”。计时起点固定为本 Job 首个步骤，不含排队时间。
+      - name: 记录同步开始时间
+        id: start
+        run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
 
       - name: 检出上游仓库
         # 固定完整 Commit SHA，避免 tag 被移动后执行未审查的代码。
@@ -291,7 +299,7 @@ jobs:
               sleep $((attempt * 5))
           done
 
-          # 推送状态必须在可能的 exit 之前写入，供通知步骤读取。
+          # 推送状态必须在可能的 exit 之前写入，供独立通知 Job 读取。
           if [[ "$pushed" -eq 1 ]]; then
               echo "pushed=true" >> "$GITHUB_ENV"
           else
@@ -301,39 +309,78 @@ jobs:
           fi
           echo "规则同步并推送成功"
 
-      - name: 设置时间与变更信息
-        # 失败路径也需执行，否则通知中的时间与耗时显示为默认值。
+      # 失败路径也必须汇总：通知 Job 依赖这些输出判断结果。
+      - name: 汇总同步状态
+        id: collect
         if: always()
+        env:
+          START_EPOCH: ${{ steps.start.outputs.epoch }}
         run: |
           set -Eeuo pipefail
-
-          echo "time=$(date +'%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"
-
-          # 计算 job 内耗时（秒）：由起点步骤写入的 START_EPOCH 与当前时间相减，不含排队时间。
-          # START_EPOCH 缺失或解析异常时兜底为 0。
-          if [[ -n "${START_EPOCH:-}" ]] && [[ "$START_EPOCH" =~ ^[0-9]+$ ]]; then
+          if [[ -n "${START_EPOCH:-}" ]] && (( START_EPOCH > 0 )); then
               elapsed=$(( $(date +%s) - START_EPOCH ))
               if (( elapsed < 0 )); then elapsed=0; fi
           else
               elapsed=0
           fi
-          echo "elapsed=${elapsed}" >> "$GITHUB_ENV"
+          {
+              echo "changed=${changed:-unknown}"
+              echo "added=${added:-0}"
+              echo "modified=${modified:-0}"
+              echo "deleted=${deleted:-0}"
+              echo "failures=${failures:-0}"
+              echo "pushed=${pushed:-unreached}"
+              echo "elapsed=${elapsed}"
+          } >> "$GITHUB_OUTPUT"
+          # files 可能含换行，用分隔符写入并保留空值语义。
+          {
+              echo 'files<<__FILES_EOF_9f3a__'
+              echo "${files:-}"
+              echo '__FILES_EOF_9f3a__'
+          } >> "$GITHUB_OUTPUT"
 
-          if [[ "${changed:-false}" == "true" ]]; then
+  # 通知独立运行：只使用 Telegram 凭据，不访问仓库，无需 GITHUB_TOKEN 权限。
+  # needs.sync 使同步失败或取消时仍可读取 sync 的结果与输出。
+  notify:
+    needs: sync
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    # 仅调用 Telegram 接口，超时边界用于避免网络异常时长期占用 runner。
+    timeout-minutes: 5
+    steps:
+      - name: 收集时间与变更详情
+        id: notice
+        env:
+          ELAPSED: ${{ needs.sync.outputs.elapsed }}
+          CHANGED: ${{ needs.sync.outputs.changed }}
+          ADDED: ${{ needs.sync.outputs.added }}
+          MODIFIED: ${{ needs.sync.outputs.modified }}
+          DELETED: ${{ needs.sync.outputs.deleted }}
+          FILES: ${{ needs.sync.outputs.files }}
+        run: |
+          set -Eeuo pipefail
+
+          echo "time=$(date +'%Y-%m-%d %H:%M:%S')" >> "$GITHUB_OUTPUT"
+          echo "elapsed=${ELAPSED:-0}" >> "$GITHUB_OUTPUT"
+
+          # 变更详情含换行，用分隔符写入 GITHUB_OUTPUT。
+          if [[ "$CHANGED" == "true" ]]; then
               {
-                  echo "diff_text<<__EOF__"
-                  echo "📈 <b>变更统计</b>"
-                  echo "新增 ${added:-0} / 修改 ${modified:-0} / 删除 ${deleted:-0}"
+                  echo 'diff_text<<__DIFF_EOF_9f3a__'
+                  echo '📈 <b>变更统计</b>'
+                  echo "新增 ${ADDED:-0} / 修改 ${MODIFIED:-0} / 删除 ${DELETED:-0}"
                   echo ""
-                  echo "📂 <b>变更文件</b>"
-                  echo "<pre>${files:-}</pre>"
-                  echo "__EOF__"
-              } >> "$GITHUB_ENV"
+                  echo '📂 <b>变更文件</b>'
+                  echo "<pre>${FILES}</pre>"
+                  echo '__DIFF_EOF_9f3a__'
+              } >> "$GITHUB_OUTPUT"
           else
-              echo "diff_text=" >> "$GITHUB_ENV"
+              echo "diff_text=" >> "$GITHUB_OUTPUT"
           fi
 
       - name: 发送 Telegram 通知
+        # 前置步骤失败时也要发出通知，只保留状态字段的默认值。
         if: always()
         # 固定到 v1.1.2 的完整 Commit SHA：该 Action 持有 TELEGRAM_TOKEN，
         # 跟随可变分支等于把凭据交给可被上游随时改写的内容。
@@ -348,33 +395,37 @@ jobs:
 
             ✉️ 标题：mihomo 上游规则拉取
             📦 仓库：${{ github.repository }}
-            ⏰ 时间：${{ env.time || 'N/A' }}
-            ⏱️ 耗时：${{ env.elapsed || '0' }}秒
+            ⏰ 时间：${{ steps.notice.outputs.time || 'N/A' }}
+            ⏱️ 耗时：${{ steps.notice.outputs.elapsed || '0' }}秒
 
-            🎯 状态：${{ job.status == 'success' && '成功' || (job.status == 'failure' && '失败' || (job.status == 'cancelled' && '已取消' || '未执行')) }}
-            📊 更新：${{ env.changed == 'true' && '本次有更新' || (env.changed == 'false' && '本次无更新' || '未执行到提交阶段') }}
-            🚀 推送：${{ env.pushed == 'true' && '推送成功' || (env.pushed == 'false' && '推送失败' || (env.pushed == 'skip' && '无变更，未推送' || '未执行到推送阶段')) }}
-            ⚠️ 下载失败：${{ env.failures || '0' }} 个
+            🎯 状态：${{ needs.sync.result == 'success' && '成功' || (needs.sync.result == 'failure' && '失败' || (needs.sync.result == 'cancelled' && '已取消' || '未执行')) }}
+            📊 更新：${{ needs.sync.outputs.changed == 'true' && '本次有更新' || (needs.sync.outputs.changed == 'false' && '本次无更新' || '未执行到提交阶段') }}
+            🚀 推送：${{ needs.sync.outputs.pushed == 'true' && '推送成功' || (needs.sync.outputs.pushed == 'false' && '推送失败' || (needs.sync.outputs.pushed == 'skip' && '无变更，未推送' || '未执行到推送阶段')) }}
+            ⚠️ 下载失败：${{ needs.sync.outputs.failures || '0' }} 个
 
-            ${{ env.diff_text }}
+            ${{ steps.notice.outputs.diff_text }}
 
-  cleanup-runs:
-    needs: git-mihomo
+  # 清理独立运行：只需 actions:write；限定本工作流，避免删除其他工作流的记录。
+  cleanup:
+    needs: sync
     if: always()
     runs-on: ubuntu-24.04
-    # 清理运行记录只需 actions:write 与 contents:read，与主 job 的写权限隔离。
     permissions:
       actions: write
       contents: read
+    # 仅调用 GitHub API 清理运行记录，超时边界用于避免接口异常时长期占用 runner。
+    timeout-minutes: 5
     steps:
-      - name: 清理旧工作流运行记录
+      - name: 清理本工作流的旧运行记录
         # 固定到 v2.1.0 的完整 Commit SHA：该 Action 持有 actions:write，
         # 跟随可变分支等于把删除权限交给可被上游随时改写的内容。
         # 行尾版本注释供 Dependabot 识别与更新。
         uses: Mattraks/delete-workflow-runs@b3018382ca039b53d238908238bd35d1fb14f8ee # v2.1.0
         with:
-          token: ${{ github.token }}
-          # 仅清理本 workflow 的运行记录；省略此参数会删除仓库所有 workflow 的历史。
+          token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          # 按文件名匹配当前工作流；留空会删除仓库内所有工作流的运行记录。
+          # 该 Action 还会删除已删除工作流遗留的孤儿运行记录，此行为不受本参数限制。
           delete_workflow_pattern: Fork.yml
           # 保留 7 天运行记录用于回溯失败原因；设为 0 会删除全部历史，
           # 只剩 keep_minimum_runs 兜底，排查问题时无据可查。
