@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-03 20:52:08
+# date   : 2026-12-04 10:35:47
 # author : ChatGPT JK789
-# ver    : 0.1.11
+# ver    : 0.1.12
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -177,9 +177,9 @@ jobs:
           )
 
           echo "开始并发下载（并行度 ${DOWNLOAD_PARALLEL}）……"
+          xargs_rc=0
           # 单引号是必要的：$1 由子 bash 自行展开，外层 shell 不得提前插值。
           # shellcheck disable=SC2016
-          xargs_rc=0
           xargs -r -d '\n' -P "${DOWNLOAD_PARALLEL}" -n 1 \
               bash -c 'fetch_one "$1"' _ < "$manifest" || xargs_rc=$?
 
@@ -248,6 +248,7 @@ jobs:
                   echo "modified=0"
                   echo "deleted=0"
                   echo "files="
+                  echo "pushed=skip"
               } >> "$GITHUB_ENV"
               exit 0
           fi
@@ -290,7 +291,11 @@ jobs:
               sleep $((attempt * 5))
           done
 
-          if [[ "$pushed" -ne 1 ]]; then
+          # 推送状态必须在可能的 exit 之前写入，供通知步骤读取。
+          if [[ "$pushed" -eq 1 ]]; then
+              echo "pushed=true" >> "$GITHUB_ENV"
+          else
+              echo "pushed=false" >> "$GITHUB_ENV"
               echo "::error::推送失败，请检查仓库权限或分支保护规则"
               exit 1
           fi
@@ -346,8 +351,9 @@ jobs:
             ⏰ 时间：${{ env.time || 'N/A' }}
             ⏱️ 耗时：${{ env.elapsed || '0' }}秒
 
-            🎯 状态：${{ job.status == 'success' && '恭喜你！任务成功' || '很遗憾！任务失败' }}
+            🎯 状态：${{ job.status == 'success' && '成功' || (job.status == 'failure' && '失败' || (job.status == 'cancelled' && '已取消' || '未执行')) }}
             📊 更新：${{ env.changed == 'true' && '本次有更新' || (env.changed == 'false' && '本次无更新' || '未执行到提交阶段') }}
+            🚀 推送：${{ env.pushed == 'true' && '推送成功' || (env.pushed == 'false' && '推送失败' || (env.pushed == 'skip' && '无变更，未推送' || '未执行到推送阶段')) }}
             ⚠️ 下载失败：${{ env.failures || '0' }} 个
 
             ${{ env.diff_text }}
