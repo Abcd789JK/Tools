@@ -1,7 +1,7 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-04 10:41:19
+# date   : 2026-12-04 10:43:42
 # author : ChatGPT JK789
 # ver    : 0.1.13
 # ----------------------------------------
@@ -134,9 +134,11 @@ jobs:
           # 生成 “目标路径 <TAB> URL” 清单，交给 xargs 并发下载
           workdir="$(mktemp -d)"
           trap 'rm -rf "$workdir"' EXIT
+          # 每个子进程写独立失败记录，避免并发追加同一文件时丢行。
+          fail_dir="$workdir/failures"
+          mkdir -p "$fail_dir"
           fail_log="$workdir/failures.log"
-          : > "$fail_log"
-          export fail_log
+          export fail_dir
 
           manifest="$workdir/manifest.tsv"
           : > "$manifest"
@@ -145,12 +147,15 @@ jobs:
           done
 
           # 单文件下载：失败不落盘（.part 临时文件），成功才 mv
+          # 失败记录写入独立文件（文件名取自目标路径的哈希），避免并发追加竞态。
           fetch_one() {
               local entry="$1"
               local dest="${entry%%$'\t'*}"
               local url="${entry#*$'\t'}"
               local part="${dest}.part"
+              local fail_file
 
+              fail_file="$fail_dir/$(printf '%s' "$dest" | sha256sum | cut -d' ' -f1).log"
               mkdir -p "$(dirname "$dest")"
               if curl -fsSL --compressed \
                         --connect-timeout 15 --max-time 90 \
@@ -161,13 +166,13 @@ jobs:
                   # 只按错误页特征做黑名单判定，.mrs 内部格式不做假设。
                   if head -n 5 "$part" | grep -qiE '<(!doctype|html|head|body)|^[[:space:]]*\{"?(message|error)"?:|404: not found'; then
                       rm -f "$part"
-                      printf '%s\t%s\t%s\n' "$dest" "$url" "内容为错误页" >> "$fail_log"
+                      printf '%s\t%s\t%s\n' "$dest" "$url" "内容为错误页" > "$fail_file"
                       return 1
                   fi
                   mv -f "$part" "$dest"
               else
                   rm -f "$part"
-                  printf '%s\t%s\t%s\n' "$dest" "$url" "下载或空文件" >> "$fail_log"
+                  printf '%s\t%s\t%s\n' "$dest" "$url" "下载或空文件" > "$fail_file"
                   return 1
               fi
           }
@@ -191,6 +196,12 @@ jobs:
           xargs -r -d '\n' -P "${DOWNLOAD_PARALLEL}" -n 1 \
               bash -c 'fetch_one "$1"' _ < "$manifest" || xargs_rc=$?
 
+          # 下载完成后汇总各子进程的失败记录。
+          : > "$fail_log"
+          while IFS= read -r -d '' f; do
+              cat "$f" >> "$fail_log"
+          done < <(find "$fail_dir" -type f -name '*.log' -print0 | sort -z)
+
           failures=$(wc -l < "$fail_log" | tr -d ' ')
           total=$(wc -l < "$manifest" | tr -d ' ')
           # 必须在可能的 exit 之前写入：否则中止时通知只能拿到默认值 0，掩盖真实失败数。
@@ -202,6 +213,11 @@ jobs:
           # 此时 fail_log 可能不完整，不能按日志判定，必须中止。
           if (( xargs_rc != 0 && xargs_rc != 123 )); then
               echo "::error::下载调度异常，xargs 退出码 ${xargs_rc}；已完成 ${failures}/${total} 个失败记录"
+              exit 1
+          fi
+          # 交叉校验：xargs 报告失败但日志无记录，说明失败记录机制失效。
+          if (( xargs_rc == 123 )) && (( failures == 0 )); then
+              echo "::error::xargs 报告下载失败，但失败日志为空"
               exit 1
           fi
 
