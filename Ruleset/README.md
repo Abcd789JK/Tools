@@ -1,14 +1,14 @@
-> [!NOTE]  
-> 提示：提供额外的有用信息，通常是可选的。
+# 说明
 
-> [!IMPORTANT]  
-> 重要：表示此信息必须特别注意，通常是必须遵循的规则或事项。
+## mihomo
 
-> [!CAUTION]  
-> 小心：提醒用户注意潜在的风险或注意事项，避免错误。
+`mihomo/geosite` 与 `mihomo/geoip` 共 36 个 mrs 规则文件，由 `.github/workflows/Fork.yml` 每 12 小时从 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 同步，请勿手动修改。
 
-> [!WARNING]  
-> 警告：警示用户某些操作可能引发问题或后果，需要特别小心。
+## Surge
 
-> [!TIP]  
-> 小贴士：建议或有用的提示，帮助用户提高效率或避免常见错误。
+`Surge/` 下为静态规则列表，需手动维护：
+
+- `Block/BlockAds.list`：广告拦截
+- `Block/XiaoMi.list`：小米电视与智能家居广告拦截
+- `Ads_XiaoMi.txt`：小米广告拦截
+- `Talkatone.list`：Talkatone 相关规则

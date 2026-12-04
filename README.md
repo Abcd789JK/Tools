@@ -36,8 +36,8 @@
 | `Config/` | mihomo 配置示例（`mihomo.yaml`、`mihomo-win.yaml`、`mihomo_reject.yaml`）与 sing-box 配置 |
 | `Docker/` | ddns-go、Gogs、Nginx Proxy Manager、Script-Hub、Sub-Store 的 Compose 文件与部署命令 |
 | `Ruleset/` | mihomo 规则（geosite / geoip `.mrs`）与 Surge 规则列表 |
-| `Script/` | mihomo 安装与管理脚本、Bash 运维脚本、仓库同步脚本 |
-| `Service/` | mihomo 的 systemd 与 OpenRC 服务文件 |
+| `Script/` | mihomo 安装与管理脚本（过渡副本，待删除）、Bash 运维脚本与仓库同步脚本 |
+| `Service/` | mihomo 的 systemd 与 OpenRC 服务文件（过渡副本） |
 | `Tutorial/` | Linux 教程：AdGuardHome、SNMP、Proxmox VE 换源与硬件直通 |
 | `icon/` | 客户端图标，分彩色与透明两套，附图标清单 JSON |
 | `Picture/` | 图片资源 |
@@ -46,11 +46,13 @@
 
 ### mihomo 一键脚本
 
-安装脚本已迁移到 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，新版本与新教程以该仓库为准；本仓库 `Script/mihomo/` 保留迁移前的脚本。
+安装脚本已迁移到 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，新版本与新教程以该仓库为准：
 
 ```bash
-wget -O install.sh https://raw.githubusercontent.com/Abcd789JK/Tools/refs/heads/main/Script/mihomo/install.sh && chmod +x install.sh && ./install.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/Abcd789JK/mihomo_scripts/main/install.sh)
 ```
+
+> 本仓库 `Script/mihomo/` 与 `Service/` 是迁移前的过渡副本（`install.sh` 2.5.4），不再更新，后续随迁移删除，请勿再从本仓库安装。PVE / LXC 容器需先直通 TUN，步骤见 [Linux 系统安装 mihomo 教程](Script/README_CN.md)。
 
 ### 教程
 
@@ -63,7 +65,7 @@ wget -O install.sh https://raw.githubusercontent.com/Abcd789JK/Tools/refs/heads/
 
 ## 自动更新
 
-`.github/workflows/Fork.yml` 每 12 小时运行一次（UTC 00:15、12:15，北京时间 08:15、20:15），从 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 拉取 36 个 geosite / geoip 规则文件到 `Ruleset/mihomo/`，有变更时自动提交并推送；也可在 Actions 页面手动触发。
+`.github/workflows/Fork.yml` 每 12 小时运行一次（UTC 00:15、12:15，北京时间 08:15、20:15），从 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 拉取 36 个 geosite / geoip 规则文件到 `Ruleset/mihomo/`，有变更时自动提交并推送；也可在 Actions 页面手动触发。`Ruleset/Surge/` 下的规则列表为静态文件，不参与自动同步。
 
 ## 特别说明
 

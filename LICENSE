@@ -13,9 +13,11 @@ All rights reserved.
 - 用于商业目的；
 - 将他人内容标注为自己原创。
 
-2. 第三方内容
+2. 第三方内容与过渡副本
 
 Ruleset、icon 及 Docker 部署示例中的内容来自互联网开源项目，版权归各自原作者所有，按其原有许可证使用。本许可证不对第三方内容重新授权，也不改变其原有许可条件。
+
+Script/mihomo 与 Service 下的脚本是 Abcd789JK/mihomo_scripts 的过渡副本，按 MIT 许可证使用，版权归 Abcd789JK，许可原文见 Script/mihomo/LICENSE。这些文件计划随迁移完成删除，其授权范围不延伸至本仓库其他内容。
 
 3. 免责声明
 
