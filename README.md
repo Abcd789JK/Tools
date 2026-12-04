@@ -32,8 +32,6 @@
 - 脚本：`Script/Bash/` 下各脚本的用途、参数与配置方式见 [Bash 运维脚本](Script/Bash/README.md)。
 - 教程：[Linux 系统安装 mihomo 教程](Script/README_CN.md)、[Linux 系统安装 AdGuardHome](Tutorial/Linux%20系统安装%20AdGuardHome%20教程.md)、[Linux 系统安装 SNMP](Tutorial/Linux%20系统安装%20SNMP%20教程.md)、[Proxmox VE 系统换源](Tutorial/Proxmox%20VE%20系统换源教程.md)、[Proxmox VE 系统直通硬件](Tutorial/Proxmox%20VE%20系统直通硬件教程.md)。
 
-自动更新：`.github/workflows/Fork.yml` 每 12 小时运行一次（UTC 00:15、12:15，北京时间 08:15、20:15），从 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 拉取 36 个 geosite / geoip 规则文件到 `Ruleset/mihomo/`，有变更时自动提交并推送，也可在 Actions 页面手动触发。`Ruleset/Surge/` 的规则列表不参与同步。
-
 ## 版权与授权
 
 - 原创内容：本仓库自行编写的 README、Bash 脚本、配置整理与教程文字，版权归作者所有，保留所有权利，授权范围见 [LICENSE](LICENSE)。
