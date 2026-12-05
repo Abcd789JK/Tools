@@ -6,7 +6,6 @@
 
 - PS：升级更新更换好【[点击此处查看 LXC 源](https://github.com/axcsz/Collect/wiki/Proxmox-VE-%E7%B3%BB%E7%BB%9F-%E6%8D%A2%E6%BA%90%E6%95%99%E7%A8%8B)】；
 
-
 ## Debian & Ubuntu 系统 AdGuard Home 安装教程
 
 ### 一、使用以下命令，更新
@@ -15,7 +14,6 @@
 apt update
 apt install snmp snmpd -y
 ```
-
 
 ### 二、使用以下命令，一键安装
 

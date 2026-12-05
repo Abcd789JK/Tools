@@ -20,7 +20,7 @@ nano /etc/default/grub
 GRUB_CMDLINE_LINUX_DEFAULT="quiet"
 ```
 
-#### 1.3、Intel CPU 修改成下面类容、编辑完文件后按 Ctrl + X  再按 Y 保存、按回车建，继续输入以下命令。
+#### 1.3、Intel CPU 修改成下面类容、编辑完文件后按 Ctrl + X  再按 Y 保存、按回车建，继续输入以下命令
 
 ```bash
 PVE 8.X
@@ -29,7 +29,7 @@ PVE 7.X
 GRUB_CMDLINE_LINUX_DEFAULT="quiet intel_iommu=on video=efifb:off,vesafb:off pcie_acs_override=downstream,multifunction"
 ```
 
-#### 1.4、AMD CPU 修改成下面类容、编辑完文件后按 Ctrl + X  再按 Y 保存、按回车建，继续输入以下命令。
+#### 1.4、AMD CPU 修改成下面类容、编辑完文件后按 Ctrl + X  再按 Y 保存、按回车建，继续输入以下命令
 
 ```bash
 PVE 8.X
@@ -46,7 +46,7 @@ GRUB_CMDLINE_LINUX_DEFAULT="quiet amd_iommu=on video=efifb:off,vesafb:off pcie_a
 nano /etc/modules
 ```
 
-#### 2.2、拷贝下面内全部类容，粘贴进去，编辑完文件后按 Ctrl + X  再按 Y 保存、按回车建，继续输入以下命令。
+#### 2.2、拷贝下面内全部类容，粘贴进去，编辑完文件后按 Ctrl + X  再按 Y 保存、按回车建，继续输入以下命令
 
 ```bash
 vfio
@@ -65,7 +65,7 @@ it87
 nano /etc/modprobe.d/pve-blacklist.conf
 ```
 
-#### 3.2、拷贝下面内全部类容，粘贴进去，编辑完文件后按 Ctrl + X  再按 Y 保存、按回车建，继续输入以下命令。
+#### 3.2、拷贝下面内全部类容，粘贴进去，编辑完文件后按 Ctrl + X  再按 Y 保存、按回车建，继续输入以下命令
 
 ```bash
 blacklist i915
