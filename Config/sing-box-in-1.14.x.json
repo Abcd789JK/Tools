@@ -4,17 +4,6 @@
     "level": "info",
     "timestamp": true
   },
-  "dns": {
-    "servers": [
-      {
-        "tag": "local",
-        "type": "udp",
-        "server": "223.5.5.5"
-      }
-    ],
-    "final": "local",
-    "strategy": "prefer_ipv4"
-  },
   "inbounds": [
     {
       "type": "shadowsocks",
@@ -113,9 +102,6 @@
   ],
   "route": {
     "final": "direct-out",
-    "auto_detect_interface": true,
-    "default_domain_resolver": {
-      "server": "local"
-    }
+    "auto_detect_interface": true
   }
 }
