@@ -80,9 +80,18 @@
       ],
       "tls": {
         "enabled": true,
-        "server_name": "example.org",
-        "certificate_path": "/etc/sing-box/cert/fullchain.pem",
-        "key_path": "/etc/sing-box/cert/privkey.pem"
+        "server_name": "cloudflare-dns.com",
+        "reality": {
+          "enabled": true,
+          "handshake": {
+            "server": "1.1.1.1",
+            "server_port": 443
+          },
+          "private_key": "UOkX9Od6kjyA4l0T4WzL_0zDikoLgMKXQKKLIS8bjnI",
+          "short_id": [
+            "98854bc06609717c"
+          ]
+        }
       }
     }
   ],
