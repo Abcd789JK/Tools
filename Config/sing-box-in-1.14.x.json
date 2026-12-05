@@ -9,7 +9,7 @@
     {
       "type": "shadowsocks",
       "tag": "ss-in",
-      "listen": "0.0.0.0",
+      "listen": "::",
       "listen_port": 10001,
       "network": ["tcp", "udp"],
       "method": "2022-blake3-aes-256-gcm",
@@ -27,7 +27,7 @@
     {
       "type": "anytls",
       "tag": "anytls-in",
-      "listen": "0.0.0.0",
+      "listen": "::",
       "listen_port": 10002,
       "users": [
         {
@@ -45,7 +45,7 @@
     {
       "type": "hysteria2",
       "tag": "hy2-in",
-      "listen": "0.0.0.0",
+      "listen": "::",
       "listen_port": 10003,
       "up_mbps": 100,
       "down_mbps": 100,
@@ -69,7 +69,7 @@
     {
       "type": "vless",
       "tag": "vless-in",
-      "listen": "0.0.0.0",
+      "listen": "::",
       "listen_port": 10004,
       "users": [
         {
