@@ -5,6 +5,17 @@
     "level": "info",
     "timestamp": true
   },
+  "dns": {
+    "servers": [
+      {
+        "tag": "local",
+        "type": "udp",
+        "server": "223.5.5.5"
+      }
+    ],
+    "final": "local",
+    "strategy": "prefer_ipv4"
+  },
   "inbounds": [
     {
       "type": "shadowsocks",
@@ -80,11 +91,11 @@
       ],
       "tls": {
         "enabled": true,
-        "server_name": "cloudflare-dns.com",
+        "server_name": "www.cloudflare.com",
         "reality": {
           "enabled": true,
           "handshake": {
-            "server": "1.1.1.1",
+            "server": "104.16.124.96",
             "server_port": 443
           },
           "private_key": "UOkX9Od6kjyA4l0T4WzL_0zDikoLgMKXQKKLIS8bjnI",
@@ -103,6 +114,9 @@
   ],
   "route": {
     "final": "direct-out",
-    "auto_detect_interface": true
+    "auto_detect_interface": true,
+    "default_domain_resolver": {
+      "server": "local"
+    }
   }
 }
