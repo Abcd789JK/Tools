@@ -112,19 +112,19 @@ deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu/ oracular-security main restrict
 EOF
 ```
 
-### 2.更新系统
+### 2.更新系统（Ubuntu）
 
 ```bash
 apt update && apt full-upgrade -y
 ```
 
-### 3.安装必须插件
+### 3.安装必须插件（Ubuntu）
 
 ```bash
 apt install -y curl git wget nano
 ```
 
-### 4.因为 PVE 虚拟机容器，默认是没有开启远程 root 登录，如需开启使用下面命令
+### 4.因为 PVE 虚拟机容器，默认是没有开启远程 root 登录，如需开启使用下面命令（Ubuntu）
 
 ```bash
 apt install -y openssh-server && \
@@ -138,7 +138,7 @@ systemctl restart ssh
 
 ## Fedora 系统操作流程
 
-### 1.换源 (清华源)
+### 1.换源 (清华源)（Fedora）
 
 ```bash
 sed -e 's|^metalink=|#metalink=|g' \
@@ -148,19 +148,19 @@ sed -e 's|^metalink=|#metalink=|g' \
     /etc/yum.repos.d/fedora-updates.repo
 ```
 
-### 2.更新系统
+### 2.更新系统（Fedora）
 
 ```bash
 dnf upgrade --refresh -y
 ```
 
-### 3.安装必须插件
+### 3.安装必须插件（Fedora）
 
 ```bash
 dnf install -y curl git wget nano bash
 ```
 
-### 4.因为 PVE 虚拟机容器，默认是没有开启远程 root 登录，如需开启使用下面命令
+### 4.因为 PVE 虚拟机容器，默认是没有开启远程 root 登录，如需开启使用下面命令（Fedora）
 
 ```bash
 dnf install -y openssh-server && \
@@ -174,25 +174,25 @@ systemctl restart sshd
 
 ## Alpine 系统操作流程
 
-### 1.换源 (清华源)
+### 1.换源 (清华源)（Alpine）
 
 ```bash
 sed -i 's/dl-cdn.alpinelinux.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apk/repositories
 ```
 
-### 2.更新系统
+### 2.更新系统（Alpine）
 
 ```bash
 apk update && apk upgrade
 ```
 
-### 3.安装必须插件
+### 3.安装必须插件（Alpine）
 
 ```bash
 apk add curl git wget nano bash
 ```
 
-### 4.因为 PVE 虚拟机容器，默认是没有开启远程 root 登录，如需开启使用下面命令
+### 4.因为 PVE 虚拟机容器，默认是没有开启远程 root 登录，如需开启使用下面命令（Alpine）
 
 ```bash
 apk add --no-cache openssh && \
@@ -221,19 +221,19 @@ Server = https://mirrors.zju.edu.cn/archlinux/\$repo/os/\$arch
 Server = https://mirrors.sjtug.sjtu.edu.cn/archlinux/\$repo/os/\$arch" > /etc/pacman.d/mirrorlist && pacman -Syyu
 ```
 
-### 2.更新系统
+### 2.更新系统（Arch）
 
 ```bash
 pacman -Syu --noconfirm
 ```
 
-### 3.安装必须插件
+### 3.安装必须插件（Arch）
 
 ```bash
 pacman -S --noconfirm curl git wget nano bash
 ```
 
-### 4.因为 PVE 虚拟机容器，默认是没有开启远程 root 登录，如需开启使用下面命令
+### 4.因为 PVE 虚拟机容器，默认是没有开启远程 root 登录，如需开启使用下面命令（Arch）
 
 ```bash
 pacman -Sy --noconfirm openssh && \
