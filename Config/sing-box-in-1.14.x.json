@@ -1,0 +1,99 @@
+{
+  "$schema": "https://sing-box.sagernet.org/schema.json",
+  "log": {
+    "disabled": false,
+    "level": "info",
+    "timestamp": true
+  },
+  "inbounds": [
+    {
+      "type": "shadowsocks",
+      "tag": "ss-in",
+      "listen": "0.0.0.0",
+      "listen_port": 10001,
+      "network": ["tcp", "udp"],
+      "method": "2022-blake3-aes-256-gcm",
+      "password": "IzWxFLtnm5AU5A0X2Kt6usCcUwxh/7pSU1z9r78Rfx0=",
+      "users": [
+        {
+          "name": "user1",
+          "password": "2h3v/c+XFPzchfvcpdzYxK3LkjYrvfzuZUm4P4BIhsc="
+        }
+      ],
+      "multiplex": {
+        "enabled": true
+      }
+    },
+    {
+      "type": "anytls",
+      "tag": "anytls-in",
+      "listen": "0.0.0.0",
+      "listen_port": 10002,
+      "users": [
+        {
+          "name": "user1",
+          "password": "OwKUsay3yGcFXhLgUBAamyZKGzqr7qVfb6hMVTZRP2E="
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "example.org",
+        "certificate_path": "/etc/sing-box/cert/fullchain.pem",
+        "key_path": "/etc/sing-box/cert/privkey.pem"
+      }
+    },
+    {
+      "type": "hysteria2",
+      "tag": "hy2-in",
+      "listen": "0.0.0.0",
+      "listen_port": 10003,
+      "up_mbps": 100,
+      "down_mbps": 100,
+      "obfs": {
+        "type": "salamander",
+        "password": "sKyd85sxoLOpYVg4dkEDkm9SwM7gM8Bau7AGX0p/y6E="
+      },
+      "users": [
+        {
+          "name": "user1",
+          "password": "ifdMEYAFhwAn3jToltZZhoxmxZlbUTV7rx+40pLqt/c="
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "example.org",
+        "certificate_path": "/etc/sing-box/cert/fullchain.pem",
+        "key_path": "/etc/sing-box/cert/privkey.pem"
+      }
+    },
+    {
+      "type": "vless",
+      "tag": "vless-in",
+      "listen": "0.0.0.0",
+      "listen_port": 10004,
+      "users": [
+        {
+          "name": "user1",
+          "uuid": "7dc1b7ae-c467-4589-bf95-8c359af18a90",
+          "flow": "xtls-rprx-vision"
+        }
+      ],
+      "tls": {
+        "enabled": true,
+        "server_name": "example.org",
+        "certificate_path": "/etc/sing-box/cert/fullchain.pem",
+        "key_path": "/etc/sing-box/cert/privkey.pem"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct-out"
+    }
+  ],
+  "route": {
+    "final": "direct-out",
+    "auto_detect_interface": true
+  }
+}
