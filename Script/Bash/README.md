@@ -79,7 +79,7 @@ bash Loon_Plugin_Convert.sh --version
 
 ### Surge_Module_Download.sh
 
-从 `son.zhiaon.top/data/modules.json` 筛选模块并批量下载 `.sgmodule`，支持按分类、标签、作者、关键词过滤，默认增量跳过内容未变的文件（不刷新 mtime），可并发下载。无需 root；依赖 `python3`、`curl`/`wget`、`mktemp`、`cmp`。
+从 `son.zhiaon.top/data/modules.json` 筛选模块并批量下载 `.sgmodule`，支持按分类、标签、作者、关键词过滤，默认增量跳过内容未变的文件（不刷新 mtime），可并发下载。无需 root；依赖 Python 3（依次探测 `python3`、`python`、`py`，以实际可运行的为准）、`curl`/`wget`、`mktemp`、`cmp`。
 
 ```bash
 bash Surge_Module_Download.sh --help

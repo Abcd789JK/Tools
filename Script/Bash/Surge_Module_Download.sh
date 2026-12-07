@@ -3,9 +3,9 @@
 # --------------------------------------------------
 # name   : Surge_Module_Download.sh
 # desc   : 从 son.zhiaon.top 的模块 JSON 筛选并批量下载 Surge 模块，支持增量跳过
-# date   : 2026-12-01 18:42:25
+# date   : 2026-12-07 08:48:26
 # author : ChatGPT JK789
-# ver    : 1.2.0
+# ver    : 1.2.1
 # --------------------------------------------------
 
 # 启用 Bash 严格模式。
@@ -18,7 +18,7 @@ TASK_TMP_DIR=''
 # 与 Loon_Plugin_Convert.sh 的差异说明：本脚本只做网络下载并写入用户指定目录，
 # Windows Git Bash 也需要直接运行，因此不强制 root；需要时由调用方使用 sudo。
 
-readonly SCRIPT_VERSION='1.2.0'
+readonly SCRIPT_VERSION='1.2.1'
 readonly SCRIPT_NAME='Surge 模块下载脚本'
 readonly SCRIPT_DESCRIPTION='从 son.zhiaon.top 的模块 JSON 筛选并批量下载 Surge 模块，支持增量跳过'
 readonly SCRIPT_AUTHOR='ChatGPT JK789'
@@ -80,6 +80,10 @@ CLI_MATCH_SET=0
 CLI_LIMIT_SET=0
 CLI_FORCE_SET=0
 CLI_DRY_RUN_SET=0
+
+# 运行时探测到的 Python 3 解释器与下载工具，由 check_dependencies 赋值。
+PYTHON_BIN=''
+DOWNLOADER=''
 
 # 统一分隔符，固定 50 个可见 ASCII 字符。
 readonly HR="--------------------------------------------------"
@@ -238,11 +242,27 @@ apply_cli_overrides() {
     if (( CLI_DRY_RUN_SET == 1 )); then DRY_RUN="$CLI_DRY_RUN_VALUE"; fi
 }
 
-# 检测依赖：python3 解析 JSON，curl 或 wget 下载，mktemp/cmp 处理临时文件。
+# 探测可用的 Python 3 解释器。
+# Windows 上的 python3 可能只是应用商店占位符（一执行就失败），
+# 因此不能只看 command -v，必须实际运行一次确认可用。
+detect_python() {
+    local candidate
+
+    for candidate in python3 python py; do
+        command -v "$candidate" >/dev/null 2>&1 || continue
+        if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1; then
+            PYTHON_BIN="$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# 检测依赖：Python 3 解析 JSON，curl 或 wget 下载，mktemp/cmp 处理临时文件。
 check_dependencies() {
     local missing=''
 
-    command -v python3 >/dev/null 2>&1 || missing="${missing} python3"
+    detect_python || missing="${missing} python3或python"
     command -v mktemp  >/dev/null 2>&1 || missing="${missing} mktemp"
     command -v cmp     >/dev/null 2>&1 || missing="${missing} cmp"
 
@@ -364,7 +384,7 @@ filter_modules() {
     AUTHOR="$AUTHOR" \
     MATCH="$MATCH" \
     LIMIT="$LIMIT" \
-    python3 - "$source_file" > "$list_file" <<'PY'
+    "$PYTHON_BIN" - "$source_file" > "$list_file" <<'PY'
 import json
 import os
 import re
@@ -602,7 +622,7 @@ main() {
         log_error '模块索引下载失败'
         return 1
     fi
-    if ! python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); sys.exit(0 if isinstance(d,list) else 1)' "$modules_file" 2>/dev/null; then
+    if ! "$PYTHON_BIN" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); sys.exit(0 if isinstance(d,list) else 1)' "$modules_file" 2>/dev/null; then
         log_error '模块索引 JSON 格式无效'
         return 1
     fi
