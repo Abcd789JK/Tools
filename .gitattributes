@@ -38,6 +38,5 @@ Script/GitHub/config text eol=lf
 # mihomo 二进制规则集（.mrs），按二进制处理，避免损坏规则数据。
 *.mrs binary
 
-## 三、覆盖说明
-# Script/Bash/.gitattributes 对该目录内特定脚本与 .env.example 有更细粒度声明，
-# 子目录规则优先于本文件，保留其既有配置不重复改写。
+# 配置示例文件（shell heredoc 场景），固定 LF。
+.env.example text eol=lf
