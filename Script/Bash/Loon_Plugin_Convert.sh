@@ -3,9 +3,9 @@
 # --------------------------------------------------
 # name   : Loon_Plugin_Convert.sh
 # desc   : 批量将 Loon 插件转换为 Surge 模块，支持多 JSON 订阅源、并发与增量转换
-# date   : 2026-12-01 19:26:00
+# date   : 2026-12-07 08:25:00
 # author : ChatGPT JK789
-# ver    : 2.4.6
+# ver    : 2.4.7
 # --------------------------------------------------
 
 # 启用 Bash 严格模式。
@@ -32,7 +32,7 @@ if (( EUID != 0 )); then
 fi
 
 # 声明当前脚本版本，须与文件头 ver 一致，供启动标题读取。
-readonly SCRIPT_VERSION="2.4.6"
+readonly SCRIPT_VERSION="2.4.7"
 
 # 脚本所在目录，三个运维脚本统一从此处读取 .env。
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || {
@@ -364,18 +364,28 @@ download_to_file() {
     fi
 }
 
-# 校验转换产物是否有效：非空，且前 5 行不含错误页特征。
+# 校验转换产物是否有效：非空、不是 HTML 错误页，且具备 Surge 模块的基本结构。
+# 采用正向校验而非关键字黑名单：正文中出现的 404、error 等字样属于正常规则内容
+# （例如 App Store 链接 id1544045905、响应状态码 status-code=404），不能据此判为无效。
 # 参数：$1 表示待校验文件路径。
 # 返回：0=有效；1=无效。
 is_valid_module() {
     local file_path="$1"
 
     [[ -s "$file_path" ]] || return 1
-    # grep 无匹配返回 1 属预期，表示未发现错误页特征，即校验通过。
-    if head -5 "$file_path" | grep -qi 'error\|404\|not found'; then
+
+    # 错误页多为 HTML/XML，首个非空字符为 <；此类内容一律判为无效。
+    # grep 无匹配返回 1 属预期，表示不是 HTML 页面。
+    if grep -qm1 '^[[:space:]]*<' "$file_path"; then
         return 1
     fi
-    return 0
+
+    # 正向校验：必须含模块头 #!name= 或任一模块段，才算合法的 Surge 模块。
+    if grep -qE '^[[:space:]]*(#!name[[:space:]]*=|\[(General|Rule|Host|URL Rewrite|Map Local|Map Remote|Header Rewrite|Body Rewrite|Script|MITM)\])' "$file_path"; then
+        return 0
+    fi
+
+    return 1
 }
 
 # 比较转换结果与本地已有模块，决定是否替换。
