@@ -1,0 +1,43 @@
+# 仓库根级 Git 属性配置
+# 背景：本机 core.autocrlf=input，跨平台协作时仍需显式声明行尾与二进制类型，
+# 避免文本文件被检出为 CRLF、或二进制资源被误做换行/编码转换。
+
+## 一、文本文件：统一 LF 行尾
+
+# Shell 脚本（含复制到 Linux 服务器直接执行的脚本），固定 LF，
+# 防止 shebang 出现 "\r" 导致 "env: 'bash\r': No such file or directory"。
+*.sh text eol=lf
+
+# 配置与清单类文本，固定 LF。
+*.yaml   text eol=lf
+*.yml    text eol=lf
+*.json   text eol=lf
+*.jsonc  text eol=lf
+*.list   text eol=lf
+*.txt    text eol=lf
+*.service text eol=lf
+*.openrc  text eol=lf
+*.example text eol=lf
+
+# Markdown 文档：按文本处理，行尾沿用仓库 LF 约定。
+*.md text eol=lf
+
+# 无扩展名的 SSH 客户端配置（文本）。
+Script/GitHub/config text eol=lf
+
+## 二、二进制资源：禁止换行与编码转换
+
+*.png  binary
+*.jpg  binary
+*.JPG  binary
+*.jpeg binary
+*.gif  binary
+*.webp binary
+*.ico  binary
+
+# mihomo 二进制规则集（.mrs），按二进制处理，避免损坏规则数据。
+*.mrs binary
+
+## 三、覆盖说明
+# Script/Bash/.gitattributes 对该目录内特定脚本与 .env.example 有更细粒度声明，
+# 子目录规则优先于本文件，保留其既有配置不重复改写。
