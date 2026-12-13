@@ -3,7 +3,7 @@
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
 # date   : 2026-12-13
 # author : ChatGPT JK789
-# ver    : 0.1.14
+# ver    : 0.1.15
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -189,6 +189,13 @@ jobs:
                   # 内容校验：.mrs 是 zstd 帧，魔数固定 28 b5 2f fd。
                   # 错误页/JSON/纯文本都过不了魔数；zstd 命令可用时再验
                   # 完整性，拦截截断或损坏的帧（魔数对但内容坏）。
+                  # 大小下限 64 字节：现有最小规则 145 字节，合法的空
+                  # zstd 帧只有十几字节，魔数和完整性都拦不住，靠下限拦。
+                  if (( $(stat -c %s "$part") < 64 )); then
+                      rm -f "$part"
+                      record_fail "内容校验失败（文件过小）" || true
+                      return 1
+                  fi
                   magic="$(od -An -tx1 -N4 "$part" 2>/dev/null | tr -d ' \n')"
                   if [[ "$magic" != "28b52ffd" ]]; then
                       rm -f "$part"
@@ -261,6 +268,8 @@ jobs:
           # 关键源判定都不可信，必须中止，不能带病推送。
           if (( successes + failures != total )); then
               echo "::error::下载对账不一致：成功 ${successes} + 失败 ${failures} != 总数 ${total}，有失败未被记录，中止"
+              # 通知里的失败数按总数减成功数报，避免未记录的失败让通知显示 0。
+              echo "failures=$((total - successes))" >> "$GITHUB_ENV"
               exit 1
           fi
 
@@ -298,14 +307,9 @@ jobs:
           git config --local user.name "github-actions[bot]"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # 清理中断运行可能残留的中间文件，避免被下面的 add 误提交。
-          find Ruleset -type f \
-              \( -name '*.part' -o -name '*.sorted' -o -name '*.dedup' -o -name '*.tmp' \) \
-              -delete 2>/dev/null || true
-
-          # 只暂存本工作流产出的目录（Ruleset），避免把仓库内其他无关变更一并提交。
+          # 只暂存本工作流产出的目录，避免把仓库内其他无关变更一并提交。
           # 新增输出目录时必须同步修改这里的路径。
-          git add -A -- Ruleset
+          git add -A -- Ruleset/mihomo
 
           if git diff --cached --quiet; then
               echo "规则文件无变更，跳过提交"
