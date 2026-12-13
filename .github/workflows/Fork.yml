@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-04 10:43:42
+# date   : 2026-12-13
 # author : ChatGPT JK789
-# ver    : 0.1.13
+# ver    : 0.1.14
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -36,7 +36,7 @@ env:
   UPSTREAM_REPO: Abcd789JK/Tools
   UPSTREAM_BRANCH: main
   # 环境变量只能是字符串，供 xargs -P 使用，转换为整数由 xargs 自行处理。
-  # 36 个文件按并发 8 分 5 批，单文件最坏 90s + 重试约 6 分钟，总耗时仍在超时内；
+  # 36 个文件按并发 8 分 5 批，单文件重试总等待有上限封顶，总耗时仍在超时内；
   # 提高并发会增加上游限流风险，故不启用更大队列。
   DOWNLOAD_PARALLEL: '8'
 
@@ -47,8 +47,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    # 36 个文件、并发 8，单文件 curl max-time 90s + retry 3 最坏约 6 分钟，
-    # 5 轮最坏约 30 分钟。timeout 必须大于该最坏值。
+    # 36 个文件、并发 8。单文件 curl 首试 max-time 90s、重试总等待由
+    # --retry-max-time 180 封顶（含上游 Retry-After），5 批最坏约 23 分钟；
+    # git pull/push 各有 120s 单步超时、重试 3 次最坏约 13 分钟。
+    # timeout 45 覆盖两者最坏叠加仍有余量。
     # 通知与清理已拆为独立 Job，本 Job 超时也不会丢失通知与清理。
     timeout-minutes: 45
     outputs:
@@ -65,7 +67,11 @@ jobs:
       # 耗时变成“当日已过秒数”。计时起点固定为本 Job 首个步骤，不含排队时间。
       - name: 记录同步开始时间
         id: start
-        run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+          # failures 先置 unknown：下载统计完成前任何失败/超时，通知都显示
+          # “未知”而不是误导性的 0。下载步骤统计后会覆盖为真实数字。
+          echo "failures=unknown" >> "$GITHUB_ENV"
 
       - name: 检出上游仓库
         # 固定完整 Commit SHA，避免 tag 被移动后执行未审查的代码。
@@ -134,11 +140,13 @@ jobs:
           # 生成 “目标路径 <TAB> URL” 清单，交给 xargs 并发下载
           workdir="$(mktemp -d)"
           trap 'rm -rf "$workdir"' EXIT
-          # 每个子进程写独立失败记录，避免并发追加同一文件时丢行。
+          # 每个子进程写独立的成功/失败标记，避免并发追加同一文件时丢行；
+          # 汇总时成功数 + 失败数必须等于总数，对不上说明有失败没记上，中止。
           fail_dir="$workdir/failures"
-          mkdir -p "$fail_dir"
+          ok_dir="$workdir/successes"
+          mkdir -p "$fail_dir" "$ok_dir"
           fail_log="$workdir/failures.log"
-          export fail_dir
+          export fail_dir ok_dir
 
           manifest="$workdir/manifest.tsv"
           : > "$manifest"
@@ -146,33 +154,65 @@ jobs:
               printf '%s\t%s\n' "$dest" "${files[$dest]}" >> "$manifest"
           done
 
-          # 单文件下载：失败不落盘（.part 临时文件），成功才 mv
-          # 失败记录写入独立文件（文件名取自目标路径的哈希），避免并发追加竞态。
+          # 单文件下载：失败不落盘（.part 临时文件），校验通过才 mv。
+          # 每条失败路径都写独立记录文件；记录本身失败也返回 1，
+          # 由汇总时的总数对账兜底中止，不会静默漏报。
           fetch_one() {
               local entry="$1"
               local dest="${entry%%$'\t'*}"
               local url="${entry#*$'\t'}"
               local part="${dest}.part"
-              local fail_file
+              local fail_file magic
 
-              fail_file="$fail_dir/$(printf '%s' "$dest" | sha256sum | cut -d' ' -f1).log"
-              mkdir -p "$(dirname "$dest")"
+              record_fail() {
+                  fail_file="$(mktemp "$fail_dir/fail.XXXXXXXX.log" 2>/dev/null)" || return 1
+                  printf '%s\t%s\t%s\n' "$dest" "$url" "$1" > "$fail_file"
+              }
+
+              if ! mkdir -p "$(dirname "$dest")"; then
+                  record_fail "创建目录失败" || true
+                  return 1
+              fi
+              # dest 若是目录，mv 会把 .part 移进目录且返回成功，必须先拦下。
+              if [[ -d "$dest" ]]; then
+                  record_fail "目标路径是目录" || true
+                  return 1
+              fi
+              # --retry-max-time 封顶重试总等待：上游 429 带大 Retry-After 时
+              # curl 会照单全收等待且不受 --max-time 约束，必须另设上限。
               if curl -fsSL --compressed \
                         --connect-timeout 15 --max-time 90 \
-                        --retry 3 --retry-delay 3 --retry-all-errors \
+                        --retry 3 --retry-delay 3 --retry-max-time 180 \
+                        --retry-all-errors \
                         --remove-on-error \
                         -o "$part" "$url" && [[ -s "$part" ]]; then
-                  # 内容有效性校验：拦截 HTTP 200 但返回错误页的情况。
-                  # 只按错误页特征做黑名单判定，.mrs 内部格式不做假设。
-                  if head -n 5 "$part" | grep -qiE '<(!doctype|html|head|body)|^[[:space:]]*\{"?(message|error)"?:|404: not found'; then
+                  # 内容校验：.mrs 是 zstd 帧，魔数固定 28 b5 2f fd。
+                  # 错误页/JSON/纯文本都过不了魔数；zstd 命令可用时再验
+                  # 完整性，拦截截断或损坏的帧（魔数对但内容坏）。
+                  magic="$(od -An -tx1 -N4 "$part" 2>/dev/null | tr -d ' \n')"
+                  if [[ "$magic" != "28b52ffd" ]]; then
                       rm -f "$part"
-                      printf '%s\t%s\t%s\n' "$dest" "$url" "内容为错误页" > "$fail_file"
+                      record_fail "内容校验失败（非 zstd 规则）" || true
                       return 1
                   fi
-                  mv -f "$part" "$dest"
+                  if command -v zstd >/dev/null 2>&1 \
+                        && ! zstd -t -q "$part" 2>/dev/null; then
+                      rm -f "$part"
+                      record_fail "内容校验失败（zstd 损坏或截断）" || true
+                      return 1
+                  fi
+                  if ! mv -f "$part" "$dest"; then
+                      rm -f "$part"
+                      record_fail "落盘失败" || true
+                      return 1
+                  fi
+                  # 成功标记与失败记录一起对账；标记写不上也返回失败，
+                  # 汇总对账会对不上而中止，不会带病推送。
+                  mktemp "$ok_dir/ok.XXXXXXXX" >/dev/null 2>&1 || return 1
+                  return 0
               else
                   rm -f "$part"
-                  printf '%s\t%s\t%s\n' "$dest" "$url" "下载或空文件" > "$fail_file"
+                  record_fail "下载或空文件" || true
                   return 1
               fi
           }
@@ -203,8 +243,9 @@ jobs:
           done < <(find "$fail_dir" -type f -name '*.log' -print0 | sort -z)
 
           failures=$(wc -l < "$fail_log" | tr -d ' ')
+          successes=$(find "$ok_dir" -type f | wc -l | tr -d ' ')
           total=$(wc -l < "$manifest" | tr -d ' ')
-          # 必须在可能的 exit 之前写入：否则中止时通知只能拿到默认值 0，掩盖真实失败数。
+          # 必须在可能的 exit 之前写入：否则中止时通知只能显示“未知”，拿不到真实失败数。
           echo "failures=${failures}" >> "$GITHUB_ENV"
 
           # xargs 退出码 0 表示全部成功；123 表示至少一个子命令返回 1-125，
@@ -215,9 +256,11 @@ jobs:
               echo "::error::下载调度异常，xargs 退出码 ${xargs_rc}；已完成 ${failures}/${total} 个失败记录"
               exit 1
           fi
-          # 交叉校验：xargs 报告失败但日志无记录，说明失败记录机制失效。
-          if (( xargs_rc == 123 )) && (( failures == 0 )); then
-              echo "::error::xargs 报告下载失败，但失败日志为空"
+          # 总数对账：成功标记 + 失败记录必须等于总数。对不上说明有子进程
+          # 失败却没记上（落盘失败、记录写失败等），此时 failures 计数和
+          # 关键源判定都不可信，必须中止，不能带病推送。
+          if (( successes + failures != total )); then
+              echo "::error::下载对账不一致：成功 ${successes} + 失败 ${failures} != 总数 ${total}，有失败未被记录，中止"
               exit 1
           fi
 
@@ -306,13 +349,18 @@ jobs:
               # 上一次 pull --rebase 若因冲突中断，仓库会停在 rebase 中间态，
               # 后续 pull 会直接失败，因此每次重试前先清理未完成的 rebase
               git rebase --abort >/dev/null 2>&1 || true
-              if git pull --rebase origin "${UPSTREAM_BRANCH}" \
-                    && git push origin "HEAD:${UPSTREAM_BRANCH}"; then
+              # 单步超时：网络挂死时靠 timeout 收尾重试，而不是耗到 job 超时
+              # 被杀（那样 pushed 状态都来不及写）。push 被超时杀掉结果未知，
+              # 下一轮 pull 后若已推上会显示 up-to-date，不会误报失败。
+              if timeout 120 git pull --rebase origin "${UPSTREAM_BRANCH}" \
+                    && timeout 120 git push origin "HEAD:${UPSTREAM_BRANCH}"; then
                   pushed=1
                   break
               fi
-              echo "第 ${attempt} 次推送失败，$((attempt * 5))s 后重试"
-              sleep $((attempt * 5))
+              if (( attempt < 3 )); then
+                  echo "第 ${attempt} 次推送失败，$((attempt * 5))s 后重试"
+                  sleep $((attempt * 5))
+              fi
           done
 
           # 推送状态必须在可能的 exit 之前写入，供独立通知 Job 读取。
@@ -344,7 +392,8 @@ jobs:
               echo "added=${added:-0}"
               echo "modified=${modified:-0}"
               echo "deleted=${deleted:-0}"
-              echo "failures=${failures:-0}"
+              # failures 未写入（早期失败/超时）时报 unknown，不报假的 0。
+              echo "failures=${failures:-unknown}"
               echo "pushed=${pushed:-unreached}"
               echo "elapsed=${elapsed}"
           } >> "$GITHUB_OUTPUT"
@@ -417,7 +466,7 @@ jobs:
             🎯 状态：${{ needs.sync.result == 'success' && '成功' || (needs.sync.result == 'failure' && '失败' || (needs.sync.result == 'cancelled' && '已取消' || '未执行')) }}
             📊 更新：${{ needs.sync.outputs.changed == 'true' && '本次有更新' || (needs.sync.outputs.changed == 'false' && '本次无更新' || '未执行到提交阶段') }}
             🚀 推送：${{ needs.sync.outputs.pushed == 'true' && '推送成功' || (needs.sync.outputs.pushed == 'false' && '推送失败' || (needs.sync.outputs.pushed == 'skip' && '无变更，未推送' || '未执行到推送阶段')) }}
-            ⚠️ 下载失败：${{ needs.sync.outputs.failures || '0' }} 个
+            ⚠️ 下载失败：${{ (needs.sync.outputs.failures == 'unknown' || needs.sync.outputs.failures == '') && '未知（未执行到下载统计）' || format('{0} 个', needs.sync.outputs.failures) }}
 
             ${{ steps.notice.outputs.diff_text }}
 
