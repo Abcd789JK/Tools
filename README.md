@@ -1,10 +1,9 @@
 # Tools
 
-汇总 mihomo 与 Surge 的规则集、Bash 脚本和 Linux 教程，内容多收集自互联网开源项目。
+汇总 Surge 规则集、Bash 脚本和 Linux 教程，内容多收集自互联网开源项目。
 
 | 内容 | 数量 / 版本 |
 | --- | --- |
-| mihomo 规则 | 36 个 geosite / geoip 的 mrs 规则 |
 | Surge 规则 | 4 个静态规则列表 |
 | Bash 脚本 | 5 个运维与同步脚本 |
 | Linux 教程 | 4 篇 |
@@ -38,21 +37,14 @@
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
 | 安装 mihomo | 去 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，不要从本仓库安装 |
-| 使用 mihomo 规则 | 看 `Ruleset/mihomo/` |
 | 使用 Surge 规则 | 取用 `Ruleset/Surge/` 中的规则列表，自行导入 |
 | 查 Linux 教程 | 看 `Tutorial/`，或下方教程列表 |
 
-安装 mihomo（以新仓库为准）：
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Abcd789JK/mihomo_scripts/main/install.sh)
-```
-
 ## 项目简介
 
-本项目汇总 mihomo 与 Surge 的规则集、Bash 脚本和 Linux 教程，内容多收集自互联网开源项目。
+本项目汇总 Surge 规则集、Bash 脚本和 Linux 教程，内容多收集自互联网开源项目。
 
-- 规则：`Ruleset/mihomo/` 收录 36 个 geosite / geoip 的 mrs 规则；`Ruleset/Surge/` 收录 4 个静态规则列表。
+- 规则：`Ruleset/Surge/` 收录 4 个静态规则列表。
 
 - 脚本：`Script/Bash/` 为服务器运维与仓库同步脚本；`Script/README_CN.md` 为 Linux 系统安装 mihomo 教程。
 
@@ -60,13 +52,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Abcd789JK/mihomo_scripts/mai
 
 - 资源：`Picture/` 为图片资源。
 
-维护方向：规则随上游自动更新，脚本与教程按需手工维护，mihomo 脚本的后续维护已转入 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)。
+维护方向：Surge 规则、脚本与教程按需手工维护，mihomo 脚本的后续维护已转入 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)。
 
 ## 目录结构
 
 | 目录 | 内容 |
 | --- | --- |
-| [`Ruleset/`](https://github.com/Abcd789JK/Tools/blob/main/Ruleset) | mihomo 的 geosite / geoip 规则与 Surge 规则列表 |
+| [`Ruleset/`](https://github.com/Abcd789JK/Tools/blob/main/Ruleset) | Surge 规则列表 |
 | [`Script/`](https://github.com/Abcd789JK/Tools/blob/main/Script) | Bash 运维与仓库同步脚本、Linux 系统安装 mihomo 教程 |
 | [`Tutorial/`](https://github.com/Abcd789JK/Tools/blob/main/Tutorial) | Linux 相关教程 |
 | [`Picture/`](https://github.com/Abcd789JK/Tools/blob/main/Picture) | 图片资源 |
@@ -83,7 +75,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Abcd789JK/mihomo_scripts/mai
 
 PVE / LXC 容器需先直通 TUN，步骤见 [Linux 系统安装 mihomo 教程](https://github.com/Abcd789JK/Tools/blob/main/Script/README_CN.md)。
 
-规则从 `Ruleset/mihomo/` 取用。
 
 ### Surge
 
@@ -103,8 +94,7 @@ PVE / LXC 容器需先直通 TUN，步骤见 [Linux 系统安装 mihomo 教程](
 
 ## 更新说明
 
-- 规则：随上游自动更新。
-- 脚本与教程：按需手工维护。
+- Surge 规则、脚本与教程：按需手工维护。
 - mihomo 脚本：已迁移至 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)。
 
 具体的更新时间和内容以仓库的提交记录为准。
@@ -148,4 +138,4 @@ PVE / LXC 容器需先直通 TUN，步骤见 [Linux 系统安装 mihomo 教程](
 
 ## 特别鸣谢
 
-- 内核与规则：[mihomo](https://github.com/MetaCubeX/mihomo)、[meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat)
+- 内核：[mihomo](https://github.com/MetaCubeX/mihomo)

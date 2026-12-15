@@ -1,9 +1,5 @@
 # 说明
 
-## mihomo
-
-`mihomo/geosite` 与 `mihomo/geoip` 共 36 个 mrs 规则文件，由 `.github/workflows/Fork.yml` 每 12 小时从 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat) 同步，请勿手动修改。
-
 ## Surge
 
 `Surge/` 下为静态规则列表，需手动维护：
