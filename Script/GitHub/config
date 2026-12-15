@@ -1,9 +1,0 @@
-# 第一个 GitHub 账户配置
-
-Host github-Abcd789JK
-  HostName github.com
-  User git
-  IdentityFile ~/.ssh/id_rsa_Abcd789JK
-  IdentitiesOnly yes
-
-# 需要注意， Host github-Abcd789JK 里面的 github-Abcd789JK 需要和 .env 里面 git@github-Abcd789JK:Abcd789JK/Tools.git 里的 github-Abcd789JK 一样
