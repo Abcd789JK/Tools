@@ -1,141 +1,77 @@
 # Tools
 
-汇总 Surge 规则集、Bash 脚本和 Linux 教程，内容多收集自互联网开源项目。
-
-| 内容 | 数量 / 版本 |
-| --- | --- |
-| Surge 规则 | 4 个静态规则列表 |
-| Bash 脚本 | 5 个运维与同步脚本 |
-| Linux 教程 | 4 篇 |
+自用的杂项仓库：Surge 规则、Bash 脚本、几篇 Linux 教程。内容大多收集自互联网开源项目，我只做整理。
 
 > [!IMPORTANT]
-> **mihomo 脚本已迁移。** mihomo 安装与管理脚本的后续维护已转入 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，请以该仓库说明为准。本仓库不再提供 mihomo 安装脚本，请勿再从本仓库安装。
+> mihomo 安装和管理脚本已经搬到 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，以后在那边维护。装 mihomo 去那边，这个仓库不再提供安装脚本。
 
-## 目录
+## 仓库里有什么
 
-- [Tools](#tools)
-  - [目录](#目录)
-  - [快速上手](#快速上手)
-  - [项目简介](#项目简介)
-  - [目录结构](#目录结构)
-  - [使用说明](#使用说明)
-    - [mihomo](#mihomo)
-    - [Surge](#surge)
-    - [脚本](#脚本)
-    - [教程](#教程)
-  - [更新说明](#更新说明)
-  - [常见问题](#常见问题)
-  - [版权与授权](#版权与授权)
-  - [免责声明](#免责声明)
-  - [特别说明](#特别说明)
-  - [特别鸣谢](#特别鸣谢)
+- `Ruleset/Surge/`：4 个静态规则列表，手动维护，不自动更新。
+- `Script/Bash/`：5 个运维脚本，仓库同步、模块转换下载、证书申请。用法见 [Bash 脚本说明](Script/Bash/README.md)。
+- `Script/README_CN.md`：Linux 装 mihomo 的图文教程，PVE/LXC 直通 TUN 的步骤在里面。
+- `Tutorial/`：AdGuardHome、SNMP、Proxmox VE 换源和硬件直通，4 篇。
+- `Picture/`：图片，没什么用处说明，就是放着。
 
-## 快速上手
+## 用法
 
-先按你的需求选一条路径，具体说明见[使用说明](#使用说明)。
-
-| 你想做什么 | 从哪里开始 |
-| --- | --- |
-| 安装 mihomo | 去 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，不要从本仓库安装 |
-| 使用 Surge 规则 | 取用 `Ruleset/Surge/` 中的规则列表，自行导入 |
-| 查 Linux 教程 | 看 `Tutorial/`，或下方教程列表 |
-
-## 项目简介
-
-本项目汇总 Surge 规则集、Bash 脚本和 Linux 教程，内容多收集自互联网开源项目。
-
-- 规则：`Ruleset/Surge/` 收录 4 个静态规则列表。
-
-- 脚本：`Script/Bash/` 为服务器运维与仓库同步脚本；`Script/README_CN.md` 为 Linux 系统安装 mihomo 教程。
-
-- 教程：`Tutorial/` 收录 AdGuardHome、SNMP、Proxmox VE 换源与硬件直通教程。
-
-- 资源：`Picture/` 为图片资源。
-
-维护方向：Surge 规则、脚本与教程按需手工维护，mihomo 脚本的后续维护已转入 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)。
-
-## 目录结构
-
-| 目录 | 内容 |
-| --- | --- |
-| [`Ruleset/`](https://github.com/Abcd789JK/Tools/blob/main/Ruleset) | Surge 规则列表 |
-| [`Script/`](https://github.com/Abcd789JK/Tools/blob/main/Script) | Bash 运维与仓库同步脚本、Linux 系统安装 mihomo 教程 |
-| [`Tutorial/`](https://github.com/Abcd789JK/Tools/blob/main/Tutorial) | Linux 相关教程 |
-| [`Picture/`](https://github.com/Abcd789JK/Tools/blob/main/Picture) | 图片资源 |
-
-## 使用说明
-
-### mihomo
-
-安装脚本已迁移至 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，以该仓库说明为准：
+装 mihomo（root 执行）：
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/Abcd789JK/mihomo_scripts/main/install.sh)
 ```
 
-PVE / LXC 容器需先直通 TUN，步骤见 [Linux 系统安装 mihomo 教程](https://github.com/Abcd789JK/Tools/blob/main/Script/README_CN.md)。
+PVE / LXC 容器要先直通 TUN，不然 TUN 模式起不来，步骤在 [Linux 系统安装 mihomo 教程](Script/README_CN.md)。
 
+Surge 规则从 `Ruleset/Surge/` 拿文件自己导入。静态文件，不会跟着上游更新，介意这点的别用。
 
-### Surge
+教程直接看文件：
 
-从 `Ruleset/Surge/` 取用规则列表，为静态文件，需自行维护与导入。
+- [Linux 系统安装 mihomo 教程](Script/README_CN.md)
+- [Linux 系统安装 AdGuardHome](Tutorial/Linux%20%E7%B3%BB%E7%BB%9F%E5%AE%89%E8%A3%85%20AdGuardHome%20%E6%95%99%E7%A8%8B.md)
+- [Linux 系统安装 SNMP](Tutorial/Linux%20%E7%B3%BB%E7%BB%9F%E5%AE%89%E8%A3%85%20SNMP%20%E6%95%99%E7%A8%8B.md)
+- [Proxmox VE 系统换源](Tutorial/Proxmox%20VE%20%E7%B3%BB%E7%BB%9F%E6%8D%A2%E6%BA%90%E6%95%99%E7%A8%8B.md)
+- [Proxmox VE 系统直通硬件](Tutorial/Proxmox%20VE%20%E7%B3%BB%E7%BB%9F%E7%9B%B4%E9%80%9A%E7%A1%AC%E4%BB%B6%E6%95%99%E7%A8%8B.md)
 
-### 脚本
-
-`Script/Bash/` 下各脚本的用途、参数与配置方式见 [Bash 运维脚本](https://github.com/Abcd789JK/Tools/blob/main/Script/Bash/README.md)。
-
-### 教程
-
-- [Linux 系统安装 mihomo 教程](https://github.com/Abcd789JK/Tools/blob/main/Script/README_CN.md)
-- [Linux 系统安装 AdGuardHome](https://github.com/Abcd789JK/Tools/blob/main/Tutorial/Linux%20%E7%B3%BB%E7%BB%9F%E5%AE%89%E8%A3%85%20AdGuardHome%20%E6%95%99%E7%A8%8B.md)
-- [Linux 系统安装 SNMP](https://github.com/Abcd789JK/Tools/blob/main/Tutorial/Linux%20%E7%B3%BB%E7%BB%9F%E5%AE%89%E8%A3%85%20SNMP%20%E6%95%99%E7%A8%8B.md)
-- [Proxmox VE 系统换源](https://github.com/Abcd789JK/Tools/blob/main/Tutorial/Proxmox%20VE%20%E7%B3%BB%E7%BB%9F%E6%8D%A2%E6%BA%90%E6%95%99%E7%A8%8B.md)
-- [Proxmox VE 系统直通硬件](https://github.com/Abcd789JK/Tools/blob/main/Tutorial/Proxmox%20VE%20%E7%B3%BB%E7%BB%9F%E7%9B%B4%E9%80%9A%E7%A1%AC%E4%BB%B6%E6%95%99%E7%A8%8B.md)
-
-## 更新说明
-
-- Surge 规则、脚本与教程：按需手工维护。
-- mihomo 脚本：已迁移至 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)。
-
-具体的更新时间和内容以仓库的提交记录为准。
+更新不定期，想起来就改。改了什么看提交记录。
 
 ## 常见问题
 
-**mihomo 脚本应该从哪里安装？**
+**mihomo 从哪装？**
 
-从 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts) 安装，本仓库不再提供 mihomo 安装脚本。
+[mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)。这个仓库里的旧脚本别再用了。
 
-**在 PVE / LXC 容器里装不上或跑不起来怎么办？**
+**PVE / LXC 里装不上或跑不起来？**
 
-PVE / LXC 容器需先直通 TUN，步骤见 [Linux 系统安装 mihomo 教程](https://github.com/Abcd789JK/Tools/blob/main/Script/README_CN.md)。
+多半是 TUN 没直通。按[教程](Script/README_CN.md)先把 `/dev/net/tun` 直通进容器。
 
-**Surge 规则为什么没有自动更新？**
+**Surge 规则为什么不自动更新？**
 
-`Ruleset/Surge/` 中的规则列表为静态文件，需自行维护与导入，不随上游自动更新。
+静态文件，本来就不自动更新。需要自动更新的规则集去看我的另一个仓库。
 
-**发现问题或教程看不懂，去哪里反馈？**
+**有问题去哪反馈？**
 
-请在本仓库的 Issues 页面反馈，并尽量写清：用的是哪个目录或文件、你的系统与客户端版本、完整的操作步骤和报错信息。信息越完整，越容易定位问题。
+提 Issue，写清用的哪个文件、系统和客户端版本、操作步骤和报错。信息不全我没法定位。
 
 ## 版权与授权
 
-- 原创内容：本仓库自行编写的 README、Bash 脚本与教程文字，版权归作者所有，保留所有权利，授权范围见 [LICENSE](https://github.com/Abcd789JK/Tools/blob/main/LICENSE)。
+我自己写的 README、脚本和教程，版权归我，保留所有权利，见 [LICENSE](LICENSE)。
 
-- 第三方资源：`Ruleset/` 中的规则来自互联网开源项目，版权归各自原作者所有，按其原始许可证及授权范围使用。本仓库不对其重新授权，也不改变其许可条件，不主张其归本仓库所有。
+`Ruleset/` 里的规则来自互联网开源项目，版权归各原作者，按他们原始的许可证用。我不重新授权，也不改变许可条件。
 
 ## 免责声明
 
-本仓库内容仅供学习与研究使用，按“现状”提供，不保证其合法性、准确性、完整性和有效性。使用者应自行判断内容的适用性与合法性，并自行承担使用所产生的任何损失、隐私泄漏或其他后果。第三方资源的使用同时受其原始授权协议约束。
+内容按现状提供，仅供学习研究，不保证合法性、准确性、完整性和有效性。用不用、怎么用自己判断，出了问题自己承担。第三方资源同时受其原始授权约束。
 
 ## 特别说明
 
-- 禁止 FORK。
-- 禁止任何形式的转载或发布至国内平台。
-- 请勿将本仓库内容用于商业或非法目的，否则后果自负。
-- 请在下载后 24 小时内从计算机或手机中完全删除相关内容。
-- 以上要求针对本仓库及其原创内容；第三方资源以各自原作者的要求为准，本仓库不代其设定或扩大限制。
-- 保留随时更改或补充上述声明的权利；一旦使用并复制本仓库的任何文件，即视为已接受本声明。
+- 禁止 Fork。
+- 禁止转载或发布到国内平台。
+- 不要用于商业或非法目的，后果自负。
+- 下载后 24 小时内从计算机或手机中完全删除。
+- 以上针对本仓库和原创内容；第三方资源以原作者要求为准，我不替他们设定或扩大限制。
+- 保留随时更改或补充本声明的权利。复制了本仓库任何文件，即视为接受本声明。
 
-## 特别鸣谢
+## 鸣谢
 
 - 内核：[mihomo](https://github.com/MetaCubeX/mihomo)
