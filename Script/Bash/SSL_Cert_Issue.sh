@@ -3,22 +3,19 @@
 # --------------------------------------------------
 # name   : SSL_Cert_Issue.sh
 # desc   : 基于 acme.sh + Cloudflare DNS 的 SSL 证书一键申请（DNS-01 验证）
-# date   : 2026-12-01 19:26:00
+# date   : 2026-12-16 19:15:17
 # author : ChatGPT JK789
-# ver    : 0.3.4
+# ver    : 0.3.5
 # --------------------------------------------------
 
-# 必须用 bash 运行：dash 等 shell 不支持 pipefail / [[ ]] / =~ 等语法。
-# 本段使用 POSIX 兼容写法，确保在非 bash 环境下也能输出友好提示后退出。
+# 必须用 bash 运行（本段 POSIX 写法）
 if [ -z "${BASH_VERSION:-}" ]; then
     printf '%s\n' '[错误] 请使用 bash 运行本脚本: bash SSL_Cert_Issue.sh' >&2
     exit 1
 fi
 
-# 启用 Bash 严格模式。
 set -Eeuo pipefail
 
-# 检查并确认当前进程具备 Root 权限。
 if (( EUID != 0 )); then
     printf '[ERROR] 此脚本必须以 root 权限运行。\n' >&2
     printf '请使用以下命令重新运行（已保留原有参数）：\n  sudo -- bash %q' "$0" >&2
@@ -29,14 +26,12 @@ if (( EUID != 0 )); then
     exit 1
 fi
 
-# 声明当前脚本版本。
-# 必须与文件头 ver 完全一致，供 --version 与启动标题统一读取。
-readonly SCRIPT_VERSION="0.3.4"
+# 版本号须与文件头 ver 一致
+readonly SCRIPT_VERSION="0.3.5"
 
-# 私钥必须在创建瞬间就是 600：--install-cert 落盘后再 chmod 存在 644 的窗口期。
+# 私钥创建即 600，防 644 窗口期
 umask 077
 
-# 常量定义。
 readonly SCRIPT_NAME="Cloudflare DNS 证书申请脚本"      # 脚本中文显示名称，仅在启动标题中使用
 readonly SCRIPT_DESCRIPTION="仅支持 DNS-01 验证，适用于未开放 80/443 端口的家庭服务器"
 readonly SCRIPT_AUTHOR="ChatGPT JK789"
@@ -46,7 +41,6 @@ readonly DEFAULT_CA="letsencrypt"                      # 默认证书颁发机�
 readonly HR="--------------------------------------------------"
 readonly HR_EQ="=================================================="
 
-# 全局状态变量。
 domain=""            # 要申请证书的域名，由 get_cloudflare_info 填写
 cf_token=""          # Cloudflare API Token
 cf_account_id=""     # Cloudflare Account ID
@@ -54,7 +48,6 @@ distro="unknown"     # 发行版 ID，由 detect_distro 填写
 pkg_mgr=""           # 包管理器：apt / dnf / pacman / apk / zypper / none
 tmp_files=()         # 临时文件清单，退出时由 cleanup 统一清理
 
-# ANSI 颜色常量，由 setup_colors 根据终端环境初始化。
 COLOR_RESET=''
 COLOR_RED=''
 COLOR_GREEN=''
@@ -62,10 +55,9 @@ COLOR_YELLOW=''
 COLOR_BLUE=''
 COLOR_CYAN=''
 
-# 根据终端能力和 NO_COLOR 设置日志颜色。
-# 颜色只辅助表达状态，不替代文字标签；禁用颜色时标签和文字仍然完整。
+# 按终端与 NO_COLOR 设置颜色
 setup_colors() {
-    # NO_COLOR 只要存在就禁用颜色；TERM=dumb 也不启用颜色。
+    # NO_COLOR 存在或 TERM=dumb 时禁用颜色
     if [[ -t 1 && -t 2 && -z "${NO_COLOR+x}" && -n "${TERM:-}" && "$TERM" != 'dumb' ]]; then
         COLOR_RESET=$'\033[0m'
         COLOR_RED=$'\033[31m'
@@ -76,7 +68,7 @@ setup_colors() {
     fi
 }
 
-# 统一日志输出函数；全部写入标准错误，避免污染 stdout 数据流。
+# 日志写 stderr
 log_info() {
     printf '%s[INFO]%s %s\n' "$COLOR_CYAN" "$COLOR_RESET" "$*" >&2
 }
@@ -93,28 +85,22 @@ log_error() {
     printf '%s[ERROR]%s %s\n' "$COLOR_RED" "$COLOR_RESET" "$*" >&2
 }
 
-# 记录致命错误并立即终止脚本。
-# 参数：$1... 表示错误信息文本。
-# 副作用：以退出码 1 结束当前进程，触发 EXIT 清理。
+# 致命错误，退出码 1
 die() {
     log_error "$*"
     exit 1
 }
 
-# 分隔线与键值输出。
-# 打印单线分隔线。
+# 分隔线
 hr() {
     printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}"
 }
 
-# 打印双线分隔线。
 hreq() {
     printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}"
 }
 
-# 打印“标签: 值”行；标签「私  钥」占 6 列，与 [INFO]/[ OK ] 标签同宽、前后对齐，
-# 再补 1 个空格让值与日志正文同从第 7 列开始；值由调用方按语义选择颜色。
-# 参数：$1 表示标签，$2 表示值。
+# 标签: 值，标签占 6 列
 kv() {
     local label="${1:?kv 缺少标签参数}"
     local value="${2-}"
@@ -123,16 +109,13 @@ kv() {
         "$COLOR_CYAN" "$label" "$COLOR_RESET" "$value"
 }
 
-# 清理与信号处理。
-# 脚本退出时清理临时文件（正常退出与异常退出都会触发）。
-# 只删除记录在 tmp_files 中的文件，不涉及用户数据。
+# 退出清理临时文件（只删 tmp_files 记录的）
 cleanup() {
     (( ${#tmp_files[@]} )) || return 0
     rm -f -- "${tmp_files[@]}"
 }
 
-# 脚本异常退出时报告出错行号，便于排查。
-# 参数：$1 表示出错行号。
+# 异常退出报告行号
 err_report() {
     log_error "脚本在第 ${1} 行执行失败，请检查上方错误信息。"
 }
@@ -143,16 +126,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'err_report ${LINENO}' ERR
 
-# 通用辅助函数。
-# 判断命令是否存在。
-# 参数：$1 表示命令名称。
-# 返回：存在时返回 0；不存在时返回非 0。
+# 判断命令是否存在
 command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
-# 帮助信息。
-# 打印帮助。--help / --version 遵循项目统一 Root 启动要求，需以 root 运行。
+# 打印帮助（需 root）
 usage() {
     cat <<EOF
 用法：bash $(basename -- "$0") [选项]
@@ -167,8 +146,7 @@ usage() {
 EOF
 }
 
-# 解析命令行参数。
-# 本脚本只接受 0 或 1 个参数；-v / -h 处理后直接退出，未知参数按参数错误退出。
+# 解析参数，只接受 0 或 1 个
 parse_args() {
     case "${1:-}" in
         '')
@@ -189,14 +167,7 @@ parse_args() {
     esac
 }
 
-# 系统检测。
-# 识别发行版与包管理器，覆盖主流发行版：
-#   Debian / Ubuntu 及其衍生版（Mint、Kali、Armbian 等）→ apt
-#   Fedora / RHEL / CentOS / Rocky / AlmaLinux → dnf（无 dnf 时退回 yum）
-#   Arch / Manjaro / EndeavourOS → pacman
-#   Alpine → apk
-#   openSUSE / SLES → zypper
-# 未识别时不中断：跳过自动装依赖，改为校验工具是否齐全。
+# 识别发行版与包管理器，未识别跳过自动装依赖
 detect_distro() {
     local -a id_list=()
     local cand
@@ -204,12 +175,12 @@ detect_distro() {
     if [[ ! -r /etc/os-release ]]; then
         die "无法识别系统类型：缺少 /etc/os-release"
     fi
-    # shellcheck disable=SC1091 # /etc/os-release 为发行版官方只读文件，来源可信。
+    # shellcheck disable=SC1091 # 官方只读文件
     . /etc/os-release
 
     distro="${ID:-unknown}"
     pkg_mgr=""
-    # ID_LIKE 可能含多个值（如 "rhel centos fedora"），拆分为数组逐个匹配。
+    # ID_LIKE 拆数组逐个匹配
     read -r -a id_list <<< "${ID:-} ${ID_LIKE:-}"
     for cand in "${id_list[@]}"; do
         case "$cand" in
@@ -231,9 +202,7 @@ detect_distro() {
     log_info "系统：${distro}    包管理器：${pkg_mgr}"
 }
 
-# 安装软件包：按包管理器分流。
-# 参数：$1... 表示要安装的软件包名称。
-# 返回：安装成功或无需安装时返回 0；包管理器不支持时返回 1。
+# 按包管理器装包
 pkg_install() {
     case "$pkg_mgr" in
         apt)
@@ -252,8 +221,7 @@ pkg_install() {
     esac
 }
 
-# 刷新软件包索引。
-# 返回：刷新成功或无需刷新时返回 0；包管理器不支持时返回 1。
+# 刷新包索引
 pkg_refresh() {
     case "$pkg_mgr" in
         apt)    DEBIAN_FRONTEND=noninteractive apt-get update -qq ;;
@@ -265,15 +233,12 @@ pkg_refresh() {
     esac
 }
 
-# 安装运行依赖（socat / curl / git）。
-# git 是 acme.sh 默认安装方式（克隆仓库）的前提，见 install_acme 的说明。
+# 装依赖（socat / curl / git）
 install_dependencies() {
     local -a miss=()
     local t
 
-    # 先看缺什么：全部就绪就整个跳过包管理器。
-    # 否则每次重跑都要刷新索引，软件源临时不可用时会把脚本打断，
-    # 而实际上一个包都不用装。
+    # 依赖齐全则跳过包管理器
     for t in socat curl git; do
         command_exists "$t" || miss+=("$t")
     done
@@ -288,7 +253,7 @@ install_dependencies() {
     pkg_refresh || log_warn "刷新软件源失败，继续尝试安装"
     pkg_install "${miss[@]}" || log_warn "部分依赖安装失败，继续校验"
 
-    # 装完再确认一次，安装静默失败时明确报错，而不是带着缺失的工具往下走。
+    # 装完再确认，缺失明确报错
     miss=()
     for t in socat curl git; do
         command_exists "$t" || miss+=("$t")
@@ -300,21 +265,14 @@ install_dependencies() {
     log_success "运行依赖已就绪"
 }
 
-# 安装或升级 acme.sh，并把默认颁发机构设为 Let's Encrypt。
+# 装/升级 acme.sh，默认 Let's Encrypt
 install_acme() {
     local tmp
 
     if [[ ! -x "$ACME_BIN" ]]; then
         log_info "未检测到 acme.sh，开始安装..."
-        # 必须先落盘再执行，不能写成 `curl ... | sh -s ...`：管道形式下 `--` 在
-        # bash 与 dash 中行为不一致——bash 靠它终止选项解析，dash 却把它当位置
-        # 参数传进去，安装器二次转发时与 --install-online 拼成 ----install-online，
-        # 报 "Unknown parameter" 后安装失败。
-        # 也不传 --install-online：默认的 git 克隆安装是官方主推方式，不需要任何
-        # 参数，从根上避开传参问题（git 已在 install_dependencies 中装好）。
-        # 信任模型：安装脚本来自官方域名 get.acme.sh，仅走 HTTPS 并启用 TLS 校验；
-        # 落盘后检查非空再执行。发布方未提供逐次安装脚本的校验和，无法做摘要验证，
-        # 故以官方渠道 + 协议约束为信任边界。
+        # 安装脚本先落盘再执行，不用 curl | sh（dash 传参不一致）
+        # 只走官方域名 HTTPS，落盘查非空
         tmp=$(mktemp /tmp/acme-install.XXXXXX)
         tmp_files+=("$tmp")
         if ! curl \
@@ -330,14 +288,13 @@ install_acme() {
         sh "$tmp"
     else
         log_info "检测到 acme.sh，尝试升级至最新版本..."
-        # 升级失败不阻断流程：本机已有可用版本，签证书并不依赖最新版。
-        # 若让 set -e 在这里中断，网络抖动时明明有可用 acme.sh 却签不了证书。
+        # 升级失败不阻断，已有版本可用
         if ! "$ACME_BIN" --upgrade; then
             log_warn "acme.sh 升级失败（可能网络不通），继续使用当前版本"
         fi
     fi
 
-    # 安装失败时明确报错，避免带着错误的路径继续往下执行。
+    # 安装失败明确报错
     if [[ ! -x "$ACME_BIN" ]]; then
         log_error "acme.sh 安装失败，请检查网络或参照 https://github.com/acmesh-official/acme.sh 手动安装。"
         exit 1
@@ -347,15 +304,14 @@ install_acme() {
     log_success "默认颁发机构已设置为 Let's Encrypt"
 }
 
-# 用户输入收集。
-# 交互收集 Cloudflare API Token、Account ID 与域名，并导出 acme.sh 所需环境变量。
+# 收集 Token、Account ID、域名
 get_cloudflare_info() {
     local re
 
-    # 裸域名格式：example.com / a.example.com，不接受通配符与协议前缀。
+    # 裸域名，不接受通配符与协议前缀
     re='^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$'
 
-    # 非交互环境（管道 / cron / </dev/null）下 read 必然 EOF；提前给出可执行的提示。
+    # 非交互环境提前报错
     [[ -t 0 ]] || die "本脚本需要交互式终端输入，请直接运行：bash $0"
 
     printf '%s' "${COLOR_CYAN}请输入 Cloudflare API Token (输入内容不显示): ${COLOR_RESET}"
@@ -366,31 +322,27 @@ get_cloudflare_info() {
     printf '%s' "${COLOR_CYAN}请输入要申请证书的域名 (如 example.com): ${COLOR_RESET}"
     read -r domain || die "读取域名失败（输入被中断）"
 
-    # 输入校验：三项均不能为空。
     if [[ -z "$cf_token" || -z "$cf_account_id" || -z "$domain" ]]; then
         log_error "API Token、Account ID 与域名均不能为空。"
         exit 1
     fi
-    # 输入校验：域名格式。
     if [[ ! "$domain" =~ $re ]]; then
         log_error "域名格式不正确: ${domain} (请输入裸域名，示例: example.com)"
         exit 1
     fi
 
-    # acme.sh dns_cf 所需环境变量。
+    # dns_cf 环境变量
     export CF_Token="$cf_token"
     export CF_Account_ID="$cf_account_id"
 }
 
-# 证书申请与安装。
-# 申请证书并安装到 SSL_DIR，同时注册续期时的自动复制。
+# 申请证书并安装，注册续期复制
 issue_cert() {
     local -a d_args=()
     local wildcard=0
     local ans=""
 
-    # 域名分级：仅凭点的个数无法区分 sub.example.com（子域）与 example.co.uk（可注册域），
-    # 后者同样该签通配符。两级域名沿用原行为直接签通配符；三级及以上不再猜测，改为询问。
+    # 两级域名签通配符，三级及以上询问
     if [[ "$domain" == *.*.* ]]; then
         printf '%s' "${COLOR_CYAN}是否为 ${domain} 一并申请通配符证书 *.${domain}？(y/N): ${COLOR_RESET}"
         read -r ans || die "读取输入失败（输入被中断）"
@@ -407,7 +359,7 @@ issue_cert() {
         d_args+=("-d" "$domain")
     fi
 
-    # 目录先收紧到 700：umask 只对新建目录生效，已存在的目录需显式 chmod。
+    # 目录收紧 700（已存在的需显式 chmod）
     mkdir -p -- "$SSL_DIR"
     chmod 700 -- "$SSL_DIR"
 
@@ -415,12 +367,12 @@ issue_cert() {
     "$ACME_BIN" --issue --dns dns_cf "${d_args[@]}"
 
     log_info "证书签发成功，正在安装到 ${SSL_DIR} ..."
-    # 使用 --install-cert 注册续期时的自动复制，续期后文件会自动更新。
+    # 注册续期自动复制
     "$ACME_BIN" --install-cert -d "$domain" \
         --key-file "$SSL_DIR/$domain.key" \
         --fullchain-file "$SSL_DIR/$domain.crt"
 
-    # 收紧权限：目录 700，私钥 600。
+    # 目录 700，私钥 600
     chmod 700 "$SSL_DIR"
     chmod 600 "$SSL_DIR/$domain.key"
 
@@ -432,7 +384,7 @@ issue_cert() {
     hr
 }
 
-# 打印启动横幅：双线 → 名称/作者（标签青色）→ 单线 → 说明（标签青色）→ 双线。
+# 启动横幅
 print_script_header() {
     hreq
     printf '%s名  称%s %s v%s\n' "$COLOR_CYAN" "$COLOR_RESET" "$SCRIPT_NAME" "$SCRIPT_VERSION"
@@ -442,7 +394,7 @@ print_script_header() {
     hreq
 }
 
-# 脚本入口：参数解析 → 标题 → 环境检查 → 装依赖 → 装 acme.sh → 收集输入 → 申请证书。
+# 入口
 main() {
     parse_args "$@"
     print_script_header
@@ -454,6 +406,5 @@ main() {
     issue_cert
 }
 
-# Root 检查已通过，初始化颜色后执行主流程。
 setup_colors
 main "$@"

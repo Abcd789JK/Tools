@@ -3,9 +3,9 @@
 # --------------------------------------------------
 # name   : GitHub_Repo_Sync.sh
 # desc   : Linux 版 GitHub 仓库双向同步脚本，拉取远程更新并提交推送本地变更
-# date   : 2026-12-03 20:22:40
+# date   : 2026-12-16 19:15:17
 # author : ChatGPT JK789
-# ver    : 0.6.3
+# ver    : 0.6.4
 # --------------------------------------------------
 
 # 解释器守卫：必须早于 set -u 等 Bash 专有选项，给出可读错误提示。
@@ -47,14 +47,12 @@ if (( EUID != 0 )); then
 fi
 
 # 声明当前脚本版本。
-readonly SCRIPT_VERSION="0.6.3"
+readonly SCRIPT_VERSION="0.6.4"
 
 # 脚本加载含凭据的 .env，收紧默认文件权限，避免新建文件被 group/other 读取。
 umask 077
 
-# ==================================================
 # 全局常量与默认配置
-# ==================================================
 
 readonly SCRIPT_NAME="GitHub 仓库双向同步管理脚本"
 readonly SCRIPT_AUTHOR="ChatGPT JK789"
@@ -87,9 +85,7 @@ readonly SCRIPT_DIR
 # 默认环境变量文件路径（与脚本同目录）。
 readonly DEFAULT_ENV_FILE="${SCRIPT_DIR}/.env"
 
-# ==================================================
-# 颜色初始化与日志函数
-# ==================================================
+# 颜色与日志
 
 COLOR_RESET=''
 COLOR_RED=''
@@ -112,9 +108,7 @@ setup_colors() {
     fi
 }
 
-# 计算文本的终端显示宽度：ASCII 1 列，CJK/全角 3 字节 UTF-8 为 2 列，4 字节字符按 2 列估算。
-# 宽度 = (字符数 + 字节数) / 2。不能仅用字符串长度，否则中文标签会错位。
-# 参数：$1 文本。stdout 输出显示宽度数值。
+# 文本终端显示宽度（CJK 按 2 列）
 _display_width() {
     local text="$1"
     local byte_count char_count
@@ -123,9 +117,7 @@ _display_width() {
     printf '%s' $(( (char_count + byte_count) / 2 ))
 }
 
-# 统一标签输出：标签按终端显示宽度补齐到 6 列，后接 1 个空格，正文从同一列开始。
-# ANSI 颜色码仅包裹标签，不参与补齐与对齐计算；无颜色时颜色码为空串。
-# 参数：$1 颜色；$2 标签；$3 正文。
+# 标签输出，补齐到 6 列
 emit_label() {
     local color="$1" label="$2" text="$3"
     local width pad
@@ -196,8 +188,7 @@ kv() {
     emit_label "$COLOR_CYAN" "$label" "$value"
 }
 
-# 打印启动横幅：双线 → 名称/作者 → 单线 → 说明 → 双线。
-# 标签统一为「名  称/作  者/说  明」六列、无冒号，值从同一列开始。
+# 启动横幅
 print_script_header() {
     hreq
     kv '名  称' "$SCRIPT_NAME v$SCRIPT_VERSION"
@@ -207,13 +198,9 @@ print_script_header() {
     hreq
 }
 
-# ==================================================
-# 依赖检查与帮助信息
-# ==================================================
+# 依赖检查与帮助
 
-# 检查指定命令是否已安装。
-# 参数：$1... 表示一个或多个命令名称。
-# 返回：全部命令均存在时返回 0；任意一个缺失时返回非 0。
+# 检查命令是否已安装
 check_dependencies() {
     local dependency_name
 
@@ -252,13 +239,9 @@ show_help() {
 EOF
 }
 
-# ==================================================
 # 业务函数
-# ==================================================
 
-# 加载环境变量文件。
-# 参数：$1 环境变量文件路径。
-# 返回：文件存在、权限合法且加载成功时返回 0；否则返回非 0。
+# 加载 .env 文件
 load_env_file() {
     local env_file="${1:?缺少环境变量文件路径}"
 
@@ -279,9 +262,7 @@ load_env_file() {
         return 1
     fi
 
-    # 同一份 .env 常被 Windows 与 Linux 共用；CRLF 直接 source 时，原生 Linux 下
-    # heredoc 结束标记会带 CR 而失配，简单赋值的值末尾也会残留 CR。
-    # 这里仅在内存中规范化换行，不改动用户原文件。
+    # 内存中规范化 CRLF，不改原文件
     local env_content
     if ! env_content="$(<"$env_file")"; then
         log_error "读取环境变量文件失败：$env_file"
@@ -289,19 +270,17 @@ load_env_file() {
     fi
     env_content="${env_content//$'\r'/}"
 
-    # 从内存中的 .env 内容加载，没有静态文件可供 ShellCheck 跟随。
     # shellcheck disable=SC1091
     source /dev/stdin <<< "$env_content"
     log_debug "已加载环境变量文件：$env_file"
 }
 
-# 解析仓库默认分支：优先 origin/HEAD 符号引用；缺失时依次探测远端 main/master；均不可用时回退 main。
-# 参数：$1 仓库目录。stdout 输出分支名。
+# 解析默认分支
 resolve_default_branch() {
     local repo_dir="${1:?缺少仓库目录}"
     local branch candidate
 
-    # 1) 读取 origin/HEAD 符号引用；--short 对 remote-tracking 引用会保留 origin/ 前缀，取最后一段得到纯分支名。
+    # 读 origin/HEAD，取分支名
     local head_ref
     head_ref="$(git -C "$repo_dir" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || printf '')"
     branch="${head_ref##*/}"
@@ -321,11 +300,7 @@ resolve_default_branch() {
     printf '%s' "$branch"
 }
 
-# 解析仓库配置第 4 段的目标推送分支。
-# 三字段旧配置（第 4 段为空）默认 main；兼容裸分支名（main/beta/work）与
-# push_branch=<合法分支名> 两种写法，与 .env.example / README 示例保持一致；
-# 其余写法一律返回 1，由调用方安全跳过该仓库，绝不猜测分支。
-# 参数：$1 第 4 段原始文本。stdout：目标分支名。返回：0 合法；1 非法。
+# 解析目标推送分支，非法返回 1
 parse_push_branch() {
     local raw="${1-}"
     local branch
@@ -350,9 +325,7 @@ parse_push_branch() {
     printf '%s' "$branch"
 }
 
-# 发送 Telegram 通知。
-# 参数：$1 通知消息内容。
-# 副作用：发送 HTTP 请求到 Telegram API。
+# 发送 Telegram 通知
 send_telegram_message() {
     local message="${1:?缺少通知消息内容}"
 
@@ -362,7 +335,7 @@ send_telegram_message() {
         return 0
     fi
 
-    # 使用 .env 中定义的 TG_API 作为 API 基础地址，由 curl --data-urlencode 自动完成 URL 编码。
+    # curl 自动 URL 编码
     local api_base="${TG_API:-https://api.telegram.org}"
     # --fail 使 HTTP 4xx/5xx 返回非零退出码；通知属于辅助功能，失败仅警告不中断主流程。
     if ! curl --fail -s -o /dev/null -X POST "${api_base}/bot${TELEGRAM_TOKEN}/sendMessage" \
@@ -374,8 +347,7 @@ send_telegram_message() {
     fi
 }
 
-# 判断仓库内相对路径是否属于禁止自动提交的敏感文件。
-# 参数：$1 仓库内相对路径。返回 0 表示命中敏感模式，1 表示普通文件。
+# 判断敏感文件路径
 is_sensitive_path() {
     local path="${1:?缺少待检查路径}"
     local base="${path##*/}"
@@ -389,10 +361,7 @@ is_sensitive_path() {
     return 1
 }
 
-# 检测本地变更，按明确路径暂存并提交；AUTO_PUSH=1（默认）时推送到目标分支。
-# 参数：$1 仓库别名，$2 仓库目录，$3 目标推送分支。
-# stdout：本次处理结果文本（无本地变更 / 已提交并推送本地变更 / 已提交本地变更（未推送））。
-# 副作用：修改 .git 索引、创建提交、向远端推送。
+# 暂存提交本地变更，AUTO_PUSH=1 时推送
 commit_local_changes() {
     local repo_alias="${1:?缺少仓库别名}"
     local project_dir="${2:?缺少仓库目录}"
@@ -404,8 +373,7 @@ commit_local_changes() {
         return 1
     fi
 
-    # 用 -z 取得精确路径清单：含空格/非 ASCII 的路径不被引号转义。
-    # 重命名/复制记录后紧跟一条原路径，需一并消费。
+    # -z 取精确路径，重命名记录一并消费
     local -a changed_paths=()
     local record status_code path orig_path
     while IFS= read -r -d '' record; do
@@ -470,8 +438,7 @@ commit_local_changes() {
         fi
     done <<< "$staged_out"
 
-    # 显式检查提交结果，失败时返回明确错误。
-    # git commit 的输出转到 stderr，保证 stdout 只承载状态文本（供调用方命令替换）。
+    # commit 输出转 stderr，stdout 只留状态
     if ! git -C "$project_dir" commit -m "chore: auto sync $(date +'%Y-%m-%d %H:%M:%S')" >&2; then
         log_error "提交本地变更失败：$repo_alias"
         return 1
@@ -492,8 +459,7 @@ commit_local_changes() {
     printf '%s' '已提交并推送本地变更'
 }
 
-# 从远程仓库地址提取仓库名，用于「账户名 / 仓库名」展示，区分同名账户下的不同仓库。
-# 兼容 git@host:org/repo.git 与 https://host/org/repo.git 两种写法。
+# 从远程地址提取仓库名
 repo_name_from_url() {
     local url="${1-}"
     local name="${url##*/}"
@@ -504,9 +470,7 @@ repo_name_from_url() {
     printf '%s' "$name"
 }
 
-# 处理单个仓库的同步操作。
-# 参数：$1 仓库别名，$2 仓库 URL，$3 本地项目目录，$4 目标推送分支，$5 序号，$6 仓库总数。
-# 通过全局变量 REPO_RESULT 返回 success/skipped/failed；返回码 0 表示未失败，1 表示失败。
+# 处理单个仓库同步
 process_repo() {
     local repo_alias="${1:?缺少仓库别名}"
     local repo_url="${2:?缺少仓库 URL}"
@@ -561,7 +525,7 @@ process_repo() {
     log_debug "目标分支保护通过：当前检出 ${push_branch}：$project_dir"
 
     # 配置远程仓库地址（使用 git -C 避免切换工作目录）。
-    if ! git -C "$project_dir" remote | grep -q '^origin$'; then
+    if ! grep -q '^origin$' < <(git -C "$project_dir" remote); then
         git -C "$project_dir" remote add origin "$repo_url"
         log_debug "已添加远程仓库 origin：$repo_url"
     else
@@ -632,8 +596,7 @@ process_repo() {
     return 0
 }
 
-# 创建备份压缩包。
-# 副作用：打包备份源目录下所有仓库（排除 .git、凭据与备份产物），创建备份目录和压缩文件，清理旧备份。
+# 创建备份压缩包
 create_backup() {
     local backup_dir
     local timestamp
@@ -654,8 +617,7 @@ create_backup() {
     fi
 
     log_info "正在备份目录：$BACKUP_SOURCE_DIR"
-    # 打包整个备份源目录：除 .git 外，一并排除凭据、私钥、日志与备份产物，
-    # 避免把敏感文件写入压缩包（AGENTS 3.4 / GIT_AGENTS 13）。
+    # 打包排除 .git、凭据与备份产物
     if ! tar -czf "$backup_file" -C "$BACKUP_SOURCE_DIR" \
         --exclude='.git' \
         --exclude='.env' \
@@ -693,9 +655,7 @@ create_backup() {
     done < <(find "$backup_dir" -maxdepth 1 -name 'backup_*.tar.gz' -type f -printf '%T@ %p\0' | sort -z -rn)
 }
 
-# ==================================================
 # 主入口
-# ==================================================
 
 main() {
     setup_colors
@@ -768,8 +728,7 @@ main() {
             STAT_SKIPPED=$(( STAT_SKIPPED + 1 ))
             continue
         fi
-        # 第 4 段声明目标推送分支；旧三字段配置默认 main。
-        # 解析失败时不猜测分支，整条配置安全跳过。
+        # 解析目标分支，失败跳过该仓库
         if ! push_branch="$(parse_push_branch "${push_field-}")"; then
             log_error "目标分支配置无效（应为合法分支名），已跳过：$repo_alias"
             STAT_SKIPPED=$(( STAT_SKIPPED + 1 ))
@@ -835,8 +794,7 @@ main() {
         detail_section=$'\n• （无仓库明细）'
     fi
 
-    # 启用 HTML parse_mode 后，明细中的仓库名可能含 < > &，需转义以免 API 拒绝整条消息。
-    # 先转义 & 再转义尖括号，避免新生成的实体被二次转义。
+    # 转义 HTML 特殊字符，先 & 后尖括号
     detail_section="${detail_section//&/&amp;}"
     detail_section="${detail_section//</&lt;}"
     detail_section="${detail_section//>/&gt;}"

@@ -1,57 +1,42 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-13
+# date   : 2026-12-16 19:15:17
 # author : ChatGPT JK789
-# ver    : 0.1.15
+# ver    : 0.1.16
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
 
-# ---------- 触发条件 ----------
 on:
   workflow_dispatch:
   schedule:
-    # 注意：cron 使用 UTC。15 */12 * * * = 香港时间 08:15 / 20:15
+    # cron 是 UTC，对应香港 08:15 / 20:15
     - cron: '15 */12 * * *'
 
-# ---------- 权限与并发 ----------
-# 默认禁用全部权限；每个 Job 仅声明自身需要的权限。
 permissions: {}
 
-# 防止定时任务与手动触发并发导致 push 冲突。
-# concurrency group 只在单个仓库内生效，不提供跨仓库互斥。
+# 防并发 push 冲突
 concurrency:
   group: ruleset-sync
   cancel-in-progress: false
 
-# 统一 shell，避免逐 step 重复声明
 defaults:
   run:
     shell: bash
 
-# ---------- 运行环境 ----------
 env:
   TZ: Asia/Hong_Kong
   UPSTREAM_REPO: Abcd789JK/Tools
   UPSTREAM_BRANCH: main
-  # 环境变量只能是字符串，供 xargs -P 使用，转换为整数由 xargs 自行处理。
-  # 36 个文件按并发 8 分 5 批，单文件重试总等待有上限封顶，总耗时仍在超时内；
-  # 提高并发会增加上游限流风险，故不启用更大队列。
   DOWNLOAD_PARALLEL: '8'
 
-# ---------- 任务 ----------
 jobs:
-  # 拉取并提交规则。仅此 Job 需要写入仓库内容。
   sync:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    # 36 个文件、并发 8。单文件 curl 首试 max-time 90s、重试总等待由
-    # --retry-max-time 180 封顶（含上游 Retry-After），5 批最坏约 23 分钟；
-    # git pull/push 各有 120s 单步超时、重试 3 次最坏约 13 分钟。
-    # timeout 45 覆盖两者最坏叠加仍有余量。
-    # 通知与清理已拆为独立 Job，本 Job 超时也不会丢失通知与清理。
+    # 下载与推送最坏耗时约 36 分钟，timeout 须大于它
     timeout-minutes: 45
     outputs:
       changed: ${{ steps.collect.outputs.changed }}
@@ -63,19 +48,16 @@ jobs:
       pushed: ${{ steps.collect.outputs.pushed }}
       elapsed: ${{ steps.collect.outputs.elapsed }}
     steps:
-      # github context 没有 run_started_at。该表达式为空时，date -d "" 会解析为当天 00:00，
-      # 耗时变成“当日已过秒数”。计时起点固定为本 Job 首个步骤，不含排队时间。
+      # 计时起点（不含排队）
       - name: 记录同步开始时间
         id: start
         run: |
           echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
-          # failures 先置 unknown：下载统计完成前任何失败/超时，通知都显示
-          # “未知”而不是误导性的 0。下载步骤统计后会覆盖为真实数字。
+          # 先置 unknown，统计后覆盖
           echo "failures=unknown" >> "$GITHUB_ENV"
 
       - name: 检出上游仓库
-        # 固定完整 Commit SHA，避免 tag 被移动后执行未审查的代码。
-        # 行尾版本注释是 Dependabot 识别 SHA 版本的唯一依据，不得删除。
+        # 固定 SHA；行尾版本注释勿删，Dependabot 靠它识别
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.UPSTREAM_REPO }}
@@ -89,14 +71,14 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          # 目录必须在这里一次性建全，避免后续 cp 因目录缺失失败
+          # 先建好目录
           mkdir -p \
             Ruleset/mihomo/geoip \
             Ruleset/mihomo/geosite
 
-          # 目标路径（相对仓库根） => 上游 URL
+          # 目标路径 => 上游 URL
           declare -A files=(
-            # ---------- mihomo geosite (.mrs) ----------
+            # mihomo geosite
             ["Ruleset/mihomo/geosite/Ads_all.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.mrs"
             ["Ruleset/mihomo/geosite/Local.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs"
             ["Ruleset/mihomo/geosite/China.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs"
@@ -127,7 +109,7 @@ jobs:
             ["Ruleset/mihomo/geosite/Spotify.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/spotify.mrs"
             ["Ruleset/mihomo/geosite/Talkatone.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/talkatone.mrs"
 
-            # ---------- mihomo geoip (.mrs) ----------
+            # mihomo geoip
             ["Ruleset/mihomo/geoip/Local.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs"
             ["Ruleset/mihomo/geoip/China.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs"
             ["Ruleset/mihomo/geoip/Netflix.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/netflix.mrs"
@@ -137,11 +119,10 @@ jobs:
             ["Ruleset/mihomo/geoip/Google.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/google.mrs"
           )
 
-          # 生成 “目标路径 <TAB> URL” 清单，交给 xargs 并发下载
+          # 生成下载清单
           workdir="$(mktemp -d)"
           trap 'rm -rf "$workdir"' EXIT
-          # 每个子进程写独立的成功/失败标记，避免并发追加同一文件时丢行；
-          # 汇总时成功数 + 失败数必须等于总数，对不上说明有失败没记上，中止。
+          # 成功/失败标记分文件写，汇总对账
           fail_dir="$workdir/failures"
           ok_dir="$workdir/successes"
           mkdir -p "$fail_dir" "$ok_dir"
@@ -154,9 +135,7 @@ jobs:
               printf '%s\t%s\n' "$dest" "${files[$dest]}" >> "$manifest"
           done
 
-          # 单文件下载：失败不落盘（.part 临时文件），校验通过才 mv。
-          # 每条失败路径都写独立记录文件；记录本身失败也返回 1，
-          # 由汇总时的总数对账兜底中止，不会静默漏报。
+          # 单文件下载，校验通过才落盘
           fetch_one() {
               local entry="$1"
               local dest="${entry%%$'\t'*}"
@@ -173,24 +152,19 @@ jobs:
                   record_fail "创建目录失败" || true
                   return 1
               fi
-              # dest 若是目录，mv 会把 .part 移进目录且返回成功，必须先拦下。
+              # dest 是目录先拦下
               if [[ -d "$dest" ]]; then
                   record_fail "目标路径是目录" || true
                   return 1
               fi
-              # --retry-max-time 封顶重试总等待：上游 429 带大 Retry-After 时
-              # curl 会照单全收等待且不受 --max-time 约束，必须另设上限。
+              # --retry-max-time 封顶重试总等待
               if curl -fsSL --compressed \
                         --connect-timeout 15 --max-time 90 \
                         --retry 3 --retry-delay 3 --retry-max-time 180 \
                         --retry-all-errors \
                         --remove-on-error \
                         -o "$part" "$url" && [[ -s "$part" ]]; then
-                  # 内容校验：.mrs 是 zstd 帧，魔数固定 28 b5 2f fd。
-                  # 错误页/JSON/纯文本都过不了魔数；zstd 命令可用时再验
-                  # 完整性，拦截截断或损坏的帧（魔数对但内容坏）。
-                  # 大小下限 64 字节：现有最小规则 145 字节，合法的空
-                  # zstd 帧只有十几字节，魔数和完整性都拦不住，靠下限拦。
+                  # 验 zstd 魔数与完整性，小于 64 字节视为空规则
                   if (( $(stat -c %s "$part") < 64 )); then
                       rm -f "$part"
                       record_fail "内容校验失败（文件过小）" || true
@@ -213,8 +187,7 @@ jobs:
                       record_fail "落盘失败" || true
                       return 1
                   fi
-                  # 成功标记与失败记录一起对账；标记写不上也返回失败，
-                  # 汇总对账会对不上而中止，不会带病推送。
+                  # 成功标记写不上也算失败
                   mktemp "$ok_dir/ok.XXXXXXXX" >/dev/null 2>&1 || return 1
                   return 0
               else
@@ -225,8 +198,7 @@ jobs:
           }
           export -f fetch_one
 
-          # 关键源白名单：这些是常用的基础规则，任一失败都可能导致大面积订阅失效，
-          # 因此不允许“部分失败继续”，必须立即中止。按目标路径判定，与 manifest 第一列一致。
+          # 关键源，任一失败中止
           critical_dests=(
               Ruleset/mihomo/geosite/Ads_all.mrs
               Ruleset/mihomo/geosite/China.mrs
@@ -238,12 +210,11 @@ jobs:
 
           echo "开始并发下载（并行度 ${DOWNLOAD_PARALLEL}）……"
           xargs_rc=0
-          # 单引号是必要的：$1 由子 bash 自行展开，外层 shell 不得提前插值。
+          # 单引号防外层提前展开 $1
           # shellcheck disable=SC2016
           xargs -r -d '\n' -P "${DOWNLOAD_PARALLEL}" -n 1 \
               bash -c 'fetch_one "$1"' _ < "$manifest" || xargs_rc=$?
 
-          # 下载完成后汇总各子进程的失败记录。
           : > "$fail_log"
           while IFS= read -r -d '' f; do
               cat "$f" >> "$fail_log"
@@ -252,23 +223,18 @@ jobs:
           failures=$(wc -l < "$fail_log" | tr -d ' ')
           successes=$(find "$ok_dir" -type f | wc -l | tr -d ' ')
           total=$(wc -l < "$manifest" | tr -d ' ')
-          # 必须在可能的 exit 之前写入：否则中止时通知只能显示“未知”，拿不到真实失败数。
+          # exit 前先写失败数供通知
           echo "failures=${failures}" >> "$GITHUB_ENV"
 
-          # xargs 退出码 0 表示全部成功；123 表示至少一个子命令返回 1-125，
-          # 这类失败已逐条写入 fail_log，按日志统计即可。
-          # 124/125/126/127 等表示子进程被信号终止、无法调用或 xargs 自身故障，
-          # 此时 fail_log 可能不完整，不能按日志判定，必须中止。
+          # xargs：0 成功，123 部分失败，其他为执行故障
           if (( xargs_rc != 0 && xargs_rc != 123 )); then
               echo "::error::下载调度异常，xargs 退出码 ${xargs_rc}；已完成 ${failures}/${total} 个失败记录"
               exit 1
           fi
-          # 总数对账：成功标记 + 失败记录必须等于总数。对不上说明有子进程
-          # 失败却没记上（落盘失败、记录写失败等），此时 failures 计数和
-          # 关键源判定都不可信，必须中止，不能带病推送。
+          # 总数对账，对不上中止
           if (( successes + failures != total )); then
               echo "::error::下载对账不一致：成功 ${successes} + 失败 ${failures} != 总数 ${total}，有失败未被记录，中止"
-              # 通知里的失败数按总数减成功数报，避免未记录的失败让通知显示 0。
+              # 失败数按总数减成功数报
               echo "failures=$((total - successes))" >> "$GITHUB_ENV"
               exit 1
           fi
@@ -280,12 +246,12 @@ jobs:
               echo "全部上游规则下载成功（共 ${total} 个）"
           fi
 
-          # 全部失败必须中止：无一是新数据，继续只会推送旧内容。
+          # 全部失败中止
           if [[ "$failures" -ge "$total" ]]; then
               echo "::error::全部 ${total} 个上游文件下载失败，中止以避免覆盖既有规则"
               exit 1
           fi
-          # 关键源失败必须中止：这些文件直接对外提供，失败即意味着部分订阅拿到旧规则。
+          # 关键源失败中止
           critical_hit=""
           for dest in "${critical_dests[@]}"; do
               if awk -F'\t' -v d="$dest" '$1==d{found=1} END{exit !found}' "$fail_log"; then
@@ -303,12 +269,10 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          # 统一使用项目规定的 GitHub Actions Bot 身份（含 App 数字前缀）。
           git config --local user.name "github-actions[bot]"
           git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # 只暂存本工作流产出的目录，避免把仓库内其他无关变更一并提交。
-          # 新增输出目录时必须同步修改这里的路径。
+          # 只暂存产出目录；新增输出目录同步改这里
           git add -A -- Ruleset/mihomo
 
           if git diff --cached --quiet; then
@@ -326,8 +290,8 @@ jobs:
 
           echo "changed=true" >> "$GITHUB_ENV"
 
-          # 用 --no-renames 把重命名拆为 D + A，避免 R100 状态落入统计盲区。
-          # 用 awk 统计，避免 grep 无匹配时返回 1 触发 pipefail。
+          # --no-renames 拆 D+A 统计
+          # awk 防 grep 无匹配触发 pipefail
           name_status="$(git diff --cached --name-status --no-renames)"
           added="$(awk -F'\t' '$1=="A"' <<< "$name_status" | wc -l | tr -d ' ')"
           modified="$(awk -F'\t' '$1=="M"' <<< "$name_status" | wc -l | tr -d ' ')"
@@ -338,7 +302,7 @@ jobs:
               echo "deleted=${deleted}"
           } >> "$GITHUB_ENV"
 
-          # 用 awk 取前 20 行，避免 head 提前关闭管道触发 SIGPIPE
+          # awk 取前 20 行防 SIGPIPE
           {
               echo "files<<__EOF__"
               git diff --cached --name-only | awk 'NR<=20{print "- "$0}'
@@ -347,15 +311,12 @@ jobs:
 
           git commit -m "Auto Update Ruleset $(date +'%Y-%m-%d %H:%M:%S')"
 
-          # 先提交再 rebase：工作区已干净，无需 --autostash，冲突概率大幅降低
+          # 先提交再 rebase
           pushed=0
           for attempt in 1 2 3; do
-              # 上一次 pull --rebase 若因冲突中断，仓库会停在 rebase 中间态，
-              # 后续 pull 会直接失败，因此每次重试前先清理未完成的 rebase
+              # 重试前清未完成的 rebase
               git rebase --abort >/dev/null 2>&1 || true
-              # 单步超时：网络挂死时靠 timeout 收尾重试，而不是耗到 job 超时
-              # 被杀（那样 pushed 状态都来不及写）。push 被超时杀掉结果未知，
-              # 下一轮 pull 后若已推上会显示 up-to-date，不会误报失败。
+              # pull/push 单步超时后重试
               if timeout 120 git pull --rebase origin "${UPSTREAM_BRANCH}" \
                     && timeout 120 git push origin "HEAD:${UPSTREAM_BRANCH}"; then
                   pushed=1
@@ -367,7 +328,7 @@ jobs:
               fi
           done
 
-          # 推送状态必须在可能的 exit 之前写入，供独立通知 Job 读取。
+          # exit 前写推送状态供通知
           if [[ "$pushed" -eq 1 ]]; then
               echo "pushed=true" >> "$GITHUB_ENV"
           else
@@ -377,7 +338,7 @@ jobs:
           fi
           echo "规则同步并推送成功"
 
-      # 失败路径也必须汇总：通知 Job 依赖这些输出判断结果。
+      # 失败也汇总
       - name: 汇总同步状态
         id: collect
         if: always()
@@ -396,26 +357,23 @@ jobs:
               echo "added=${added:-0}"
               echo "modified=${modified:-0}"
               echo "deleted=${deleted:-0}"
-              # failures 未写入（早期失败/超时）时报 unknown，不报假的 0。
+              # 未写入时报 unknown
               echo "failures=${failures:-unknown}"
               echo "pushed=${pushed:-unreached}"
               echo "elapsed=${elapsed}"
           } >> "$GITHUB_OUTPUT"
-          # files 可能含换行，用分隔符写入并保留空值语义。
           {
               echo 'files<<__FILES_EOF_9f3a__'
               echo "${files:-}"
               echo '__FILES_EOF_9f3a__'
           } >> "$GITHUB_OUTPUT"
 
-  # 通知独立运行：只使用 Telegram 凭据，不访问仓库，无需 GITHUB_TOKEN 权限。
-  # needs.sync 使同步失败或取消时仍可读取 sync 的结果与输出。
+  # 通知 Job：只用 Telegram 凭据
   notify:
     needs: sync
     if: always()
     runs-on: ubuntu-24.04
     permissions: {}
-    # 仅调用 Telegram 接口，超时边界用于避免网络异常时长期占用 runner。
     timeout-minutes: 5
     steps:
       - name: 收集时间与变更详情
@@ -433,7 +391,6 @@ jobs:
           echo "time=$(date +'%Y-%m-%d %H:%M:%S')" >> "$GITHUB_OUTPUT"
           echo "elapsed=${ELAPSED:-0}" >> "$GITHUB_OUTPUT"
 
-          # 变更详情含换行，用分隔符写入 GITHUB_OUTPUT。
           if [[ "$CHANGED" == "true" ]]; then
               {
                   echo 'diff_text<<__DIFF_EOF_9f3a__'
@@ -449,11 +406,9 @@ jobs:
           fi
 
       - name: 发送 Telegram 通知
-        # 前置步骤失败时也要发出通知，只保留状态字段的默认值。
+        # 前置失败也发通知
         if: always()
-        # 固定到 v1.1.2 的完整 Commit SHA：该 Action 持有 TELEGRAM_TOKEN，
-        # 跟随可变分支等于把凭据交给可被上游随时改写的内容。
-        # 行尾版本注释供 Dependabot 识别与更新。
+        # 固定 SHA；行尾版本注释勿删
         uses: appleboy/telegram-action@68ac04bda0e0f4755e24649161566b4b6732cc83 # v1.1.2
         with:
           to: ${{ secrets.TELEGRAM_CHAT_ID }}
@@ -474,7 +429,7 @@ jobs:
 
             ${{ steps.notice.outputs.diff_text }}
 
-  # 清理独立运行：只需 actions:write；限定本工作流，避免删除其他工作流的记录。
+  # 清理 Job：删本工作流旧运行记录
   cleanup:
     needs: sync
     if: always()
@@ -482,21 +437,16 @@ jobs:
     permissions:
       actions: write
       contents: read
-    # 仅调用 GitHub API 清理运行记录，超时边界用于避免接口异常时长期占用 runner。
     timeout-minutes: 5
     steps:
       - name: 清理本工作流的旧运行记录
-        # 固定到 v2.1.0 的完整 Commit SHA：该 Action 持有 actions:write，
-        # 跟随可变分支等于把删除权限交给可被上游随时改写的内容。
-        # 行尾版本注释供 Dependabot 识别与更新。
+        # 固定 SHA；行尾版本注释勿删
         uses: Mattraks/delete-workflow-runs@b3018382ca039b53d238908238bd35d1fb14f8ee # v2.1.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          # 按文件名匹配当前工作流；留空会删除仓库内所有工作流的运行记录。
-          # 该 Action 还会删除已删除工作流遗留的孤儿运行记录，此行为不受本参数限制。
+          # 只删本工作流记录（孤儿记录不受此限）
           delete_workflow_pattern: Fork.yml
-          # 保留 7 天运行记录用于回溯失败原因；设为 0 会删除全部历史，
-          # 只剩 keep_minimum_runs 兜底，排查问题时无据可查。
+          # 保留 7 天、至少 3 条
           retain_days: 7
           keep_minimum_runs: 3

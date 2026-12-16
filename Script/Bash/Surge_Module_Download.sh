@@ -3,59 +3,49 @@
 # --------------------------------------------------
 # name   : Surge_Module_Download.sh
 # desc   : 从 son.zhiaon.top 的模块 JSON 筛选并批量下载 Surge 模块，支持增量跳过
-# date   : 2026-12-07 08:48:26
+# date   : 2026-12-16 19:15:17
 # author : ChatGPT JK789
-# ver    : 1.2.1
+# ver    : 1.2.2
 # --------------------------------------------------
 
-# 启用 Bash 严格模式。
 set -Eeuo pipefail
 
 # 任务状态（与 Loon_Plugin_Convert.sh 保持一致，供统一错误输出使用）。
-TASK_ERROR_MSG=''
 TASK_TMP_DIR=''
 
-# 与 Loon_Plugin_Convert.sh 的差异说明：本脚本只做网络下载并写入用户指定目录，
-# Windows Git Bash 也需要直接运行，因此不强制 root；需要时由调用方使用 sudo。
+# 不强制 root，需要时 sudo
 
-readonly SCRIPT_VERSION='1.2.1'
+readonly SCRIPT_VERSION='1.2.2'
 readonly SCRIPT_NAME='Surge 模块下载脚本'
 readonly SCRIPT_DESCRIPTION='从 son.zhiaon.top 的模块 JSON 筛选并批量下载 Surge 模块，支持增量跳过'
 readonly SCRIPT_AUTHOR='ChatGPT JK789'
 
-# 脚本所在目录，配置与输出默认目录均以此为基准。
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || {
     printf '[ERROR] 无法定位脚本目录\n' >&2
     exit 1
 }
 readonly SCRIPT_DIR
 
-# ==================================================
-# 内置默认配置（保留空白，用户可按需填写）
-# 同目录存在 .env 时，以 .env 中的同名项为准；否则使用下面填写的内置值。
-# 命令行参数优先级最高，可临时覆盖 .env。
-# ==================================================
-# 模块索引地址（son.zhiaon.top 的静态 JSON 数据）。
+# 内置默认配置，.env 同名项覆盖，命令行优先级最高
+# 模块索引地址
 readonly DEFAULT_MODULES_JSON_URL='https://son.zhiaon.top/data/modules.json'
-# 输出目录（下载后的 .sgmodule 文件保存位置）。
 readonly DEFAULT_OUTPUT_DIR="${SCRIPT_DIR}/modules"
-# 并发下载数，建议 4-10，太高可能给站点造成压力。
+# 并发下载数，建议 4-10
 readonly DEFAULT_CONCURRENCY='4'
-# 单个下载超时（秒）。
 readonly DEFAULT_DOWNLOAD_TIMEOUT='30'
-# 分类筛选：逗号分隔的 slug 或中文名，留空表示全部分类。
+# 分类筛选，逗号分隔，留空全部
 readonly DEFAULT_CATEGORY=''
 readonly DEFAULT_TAG=''
 readonly DEFAULT_AUTHOR=''
 readonly DEFAULT_MATCH=''
-# 最多处理多少个模块，0 表示不限。
+# 最多处理数，0 不限
 readonly DEFAULT_LIMIT='0'
-# 本地已有文件也重新下载并替换；默认 false，内容一致时跳过。
+# 已有文件也重下替换
 readonly DEFAULT_FORCE='false'
-# 只列出筛选结果，不下载。
+# 只列出不下载
 readonly DEFAULT_DRY_RUN='false'
 
-# 先用内置默认配置初始化工作变量；后续 .env 中的同名项会覆盖这些值。
+# 内置默认值初始化工作变量
 MODULES_JSON_URL="$DEFAULT_MODULES_JSON_URL"
 OUTPUT_DIR="$DEFAULT_OUTPUT_DIR"
 CONCURRENCY="$DEFAULT_CONCURRENCY"
@@ -68,7 +58,7 @@ LIMIT="$DEFAULT_LIMIT"
 FORCE="$DEFAULT_FORCE"
 DRY_RUN="$DEFAULT_DRY_RUN"
 
-# 命令行覆盖标记：load_config 之后再应用，避免 .env 覆盖显式参数。
+# 命令行覆盖标记，load_config 后应用
 CLI_SOURCE_SET=0
 CLI_OUTPUT_SET=0
 CLI_CONCURRENCY_SET=0
@@ -81,15 +71,13 @@ CLI_LIMIT_SET=0
 CLI_FORCE_SET=0
 CLI_DRY_RUN_SET=0
 
-# 运行时探测到的 Python 3 解释器与下载工具，由 check_dependencies 赋值。
 PYTHON_BIN=''
 DOWNLOADER=''
 
-# 统一分隔符，固定 50 个可见 ASCII 字符。
 readonly HR="--------------------------------------------------"
 readonly HR_EQ="=================================================="
 
-# 颜色变量先初始化为空字符串，避免严格模式下因未定义而退出。
+# 颜色变量先置空防严格模式报错
 COLOR_RESET=''
 COLOR_RED=''
 COLOR_GREEN=''
@@ -98,7 +86,7 @@ COLOR_BLUE=''
 COLOR_CYAN=''
 COLOR_GRAY=''
 
-# 根据终端能力和 NO_COLOR 环境变量初始化日志颜色。
+# 按终端与 NO_COLOR 初始化颜色
 setup_colors() {
     if [[ -t 1 && -t 2 && -z "${NO_COLOR+x}" && -n "${TERM:-}" && "$TERM" != 'dumb' ]]; then
         COLOR_RESET=$'\033[0m'
@@ -111,7 +99,7 @@ setup_colors() {
     fi
 }
 
-# 计算文本的终端显示宽度：ASCII 1 列，CJK/全角 3 字节 UTF-8 为 2 列。
+# 文本终端显示宽度（CJK 按 2 列）
 _display_width() {
     local text="$1"
     local byte_count char_count
@@ -120,7 +108,7 @@ _display_width() {
     printf '%s' $(( (char_count + byte_count) / 2 ))
 }
 
-# 统一标签输出：标签按终端显示宽度补齐到 6 列，正文从同一列开始。
+# 标签输出，补齐到 6 列
 emit_label() {
     local color="$1" label="$2" text="$3"
     local width pad
@@ -133,16 +121,15 @@ emit_label() {
     printf '%s%s%*s%s %s\n' "$color" "$label" "$pad" '' "$COLOR_RESET" "$text" >&2
 }
 
-# 统一日志函数，全部写入 stderr，避免污染 stdout 数据流。
+# 日志写 stderr
 log_info()    { emit_label "$COLOR_BLUE"   '[INFO]' "$*"; }
 log_success() { emit_label "$COLOR_GREEN"  '[ OK ]' "$*"; }
 log_skip()    { emit_label "$COLOR_GRAY"   '[SKIP]' "$*"; }
 log_warn()    { emit_label "$COLOR_YELLOW" '[WARN]' "$*"; }
 log_fail()    { emit_label "$COLOR_RED"    '[FAIL]' "$*"; }
 
-# 程序自身执行错误：使用 [FAIL]，并记录最近一次错误文本。
+# 程序错误记 [FAIL]
 log_error() {
-    TASK_ERROR_MSG="$*"
     emit_label "$COLOR_RED" '[FAIL]' "$*"
 }
 
@@ -159,11 +146,11 @@ format_duration() {
     fi
 }
 
-# 打印单线/双线分隔符。
+# 分隔符
 hr()  { printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}" >&2; }
 hreq() { printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}" >&2; }
 
-# 打印启动横幅：双线 → 名称/作者 → 单线 → 说明 → 双线。
+# 启动横幅
 print_script_header() {
     hreq
     emit_label "$COLOR_CYAN" '名  称' "$SCRIPT_NAME v$SCRIPT_VERSION"
@@ -210,8 +197,7 @@ show_help() {
 EOF
 }
 
-# 加载同目录 .env（存在则以其中同名项覆盖内置默认配置）。
-# .env 不存在不是错误：沿用脚本内置默认配置继续执行，返回 0。
+# 加载同目录 .env，不存在沿用内置配置
 load_config() {
     local env_file="$1"
 
@@ -221,13 +207,10 @@ load_config() {
     fi
 
     # shellcheck disable=SC1090,SC1091
-    # 豁免说明：.env 路径由调用方运行时传入，非静态常量，
-    # ShellCheck 无法静态跟踪 source 目标；.env 是用户维护的配置
-    # 文件（非项目代码），按项目约定由 load_config 统一加载，风险可控。
     source "$env_file"
 }
 
-# 应用命令行覆盖值。
+# 应用命令行覆盖值
 apply_cli_overrides() {
     if (( CLI_SOURCE_SET == 1 )); then MODULES_JSON_URL="$CLI_SOURCE_VALUE"; fi
     if (( CLI_OUTPUT_SET == 1 )); then OUTPUT_DIR="$CLI_OUTPUT_VALUE"; fi
@@ -242,9 +225,7 @@ apply_cli_overrides() {
     if (( CLI_DRY_RUN_SET == 1 )); then DRY_RUN="$CLI_DRY_RUN_VALUE"; fi
 }
 
-# 探测可用的 Python 3 解释器。
-# Windows 上的 python3 可能只是应用商店占位符（一执行就失败），
-# 因此不能只看 command -v，必须实际运行一次确认可用。
+# 探测可用 Python 3（须实际运行确认）
 detect_python() {
     local candidate
 
@@ -258,7 +239,7 @@ detect_python() {
     return 1
 }
 
-# 检测依赖：Python 3 解析 JSON，curl 或 wget 下载，mktemp/cmp 处理临时文件。
+# 检测依赖
 check_dependencies() {
     local missing=''
 
@@ -281,7 +262,7 @@ check_dependencies() {
     return 0
 }
 
-# 下载 URL 内容到指定文件。
+# 下载 URL 到文件
 download_to_file() {
     local url="$1"
     local output_file="$2"
@@ -293,32 +274,31 @@ download_to_file() {
     fi
 }
 
-# 校验下载产物：非空，且前 5 行不含错误页特征。与 Loon_Plugin_Convert.sh 的判断保持一致。
+# 校验下载产物：非空且无错误页特征
 is_valid_module() {
     local file_path="$1"
 
     [[ -s "$file_path" ]] || return 1
-    if head -5 "$file_path" | grep -qi 'error\|404\|not found'; then
+    if grep -qi 'error\|404\|not found' < <(head -5 "$file_path"); then
         return 1
     fi
     return 0
 }
 
-# 记录单个任务状态，供主流程汇总。
+# 记录任务状态供汇总
 record_status() {
     local status="$1"
     [[ -n "${RESULT_FILE:-}" ]] || return 0
     printf '%s\n' "$status" >> "$RESULT_FILE"
 }
 
-# 单个模块下载任务；由主循环或 --worker 子进程调用。
-# 参数：$1 为制表符分隔的行：文件名 / slug / 版本 / 更新时间 / rawUrl / 名称
+# 单个模块下载任务
 worker() {
     local line="$1"
-    local filename slug version updated_at url name
+    local filename _slug version _updated_at url name
     local target tmp_file out_dir existed=0
 
-    IFS=$'\t' read -r filename slug version updated_at url name <<< "$line"
+    IFS=$'\t' read -r filename _slug version _updated_at url name <<< "$line"
     if [[ -z "$filename" || -z "$url" ]]; then
         log_fail "跳过无效记录：${line}"
         record_status 'fail'
@@ -350,7 +330,7 @@ worker() {
         return 1
     fi
 
-    # 内容一致则完全不触碰本地文件，避免刷新 mtime 造成下游误判。
+    # 内容一致不触碰本地文件
     if [[ "${FORCE:-false}" != 'true' && -f "$target" ]] && cmp -s -- "$tmp_file" "$target"; then
         rm -f -- "$tmp_file"
         record_status 'same'
@@ -374,7 +354,7 @@ worker() {
     return 0
 }
 
-# 解析 modules.json 并输出筛选结果（TSV）。
+# 解析 modules.json 输出 TSV
 filter_modules() {
     local source_file="$1"
     local list_file="$2"
@@ -460,7 +440,7 @@ for row in rows:
 PY
 }
 
-# 清理临时目录；只删除本脚本创建的文件，避免误删。
+# 清理临时目录（只删本脚本创建的）
 cleanup_tmp_dir() {
     if [[ -n "${TASK_TMP_DIR:-}" ]]; then
         rm -f -- "${TASK_TMP_DIR}/modules.json" "${TASK_TMP_DIR}/list.tsv" "${TASK_TMP_DIR}/result.log"
@@ -469,7 +449,7 @@ cleanup_tmp_dir() {
     fi
 }
 
-# 统一退出处理：清理临时目录并保留原退出码，与 Loon_Plugin_Convert.sh 的 on_script_exit 一致。
+# 退出清理并保留退出码
 on_script_exit() {
     local rc=$?
     trap - EXIT
@@ -477,17 +457,16 @@ on_script_exit() {
     exit "$rc"
 }
 
-# 主流程。
 main() {
     local env_file total force_note=''
     local new_count=0 changed_count=0 same_count=0 fail_count=0
 
-    # 任务计时起点，供结束汇总的“耗时”字段使用。
+    # 计时起点
     SECONDS=0
 
     setup_colors
 
-    # 解析参数；--worker 为内部模式，需在加载配置前直接执行。
+    # --worker 内部模式，加载配置前执行
     while (( $# > 0 )); do
         case "$1" in
             --source)
@@ -529,7 +508,6 @@ main() {
         esac
     done
 
-    # 统一启动标题：业务前的第一组终端输出。
     print_script_header
     printf '\n' >&2
 
@@ -538,7 +516,7 @@ main() {
         return 1
     fi
 
-    # .env 中留空的项回退到内置默认值。
+    # .env 空项回退内置默认值
     MODULES_JSON_URL="${MODULES_JSON_URL:-$DEFAULT_MODULES_JSON_URL}"
     OUTPUT_DIR="${OUTPUT_DIR:-$DEFAULT_OUTPUT_DIR}"
     CONCURRENCY="${CONCURRENCY:-$DEFAULT_CONCURRENCY}"
@@ -551,10 +529,10 @@ main() {
     FORCE="${FORCE:-$DEFAULT_FORCE}"
     DRY_RUN="${DRY_RUN:-$DEFAULT_DRY_RUN}"
 
-    # 命令行参数最后覆盖 .env。
+    # 命令行最后覆盖 .env
     apply_cli_overrides
 
-    # 配置校验：外部输入只接受明确格式，避免算术展开与路径穿越。
+    # 配置校验，防算术展开与路径穿越
     if [[ ! "$MODULES_JSON_URL" =~ ^https?:// ]]; then
         log_error "MODULES_JSON_URL 必须是 http(s) 地址（当前值：${MODULES_JSON_URL}）"
         return 1
@@ -592,7 +570,7 @@ main() {
         return 1
     fi
 
-    # 低版本 Bash 不支持 wait -n，自动降级为串行。
+    # 低版本 Bash 降级串行
     if (( CONCURRENCY > 1 )); then
         if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3) )); then
             log_warn "当前 Bash 版本不支持并发等待，已降级为串行"
@@ -600,7 +578,7 @@ main() {
         fi
     fi
 
-    # 固定使用 Git Bash / Linux 均存在的 /tmp，避免 Windows 风格 TMPDIR 触发删除工具限制。
+    # 固定用 /tmp
     TASK_TMP_DIR="$(mktemp -d "/tmp/fetch_modules.XXXXXX")" || {
         log_error '无法创建临时目录'
         return 1
@@ -649,7 +627,7 @@ main() {
 
     if [[ "$DRY_RUN" == 'true' ]]; then
         log_info '试运行模式，以下为前 20 条结果：'
-        head -20 "$list_file" | while IFS=$'\t' read -r filename slug version updated_at url name; do
+        head -20 "$list_file" | while IFS=$'\t' read -r filename _slug version _updated_at url name; do
             printf '  %-42s %-14s %s\n' "$filename.sgmodule" "$version" "$name" >&2
         done
         log_info "试运行结束，共 ${total} 条；未下载任何文件"
@@ -662,7 +640,7 @@ main() {
     fi
     log_info "并发数：${CONCURRENCY}${force_note}"
 
-    # 导出给 --worker 子进程；子进程不再加载 .env，避免配置被二次覆盖。
+    # 导出给 --worker，子进程不再加载 .env
     export MODULES_JSON_URL OUTPUT_DIR CONCURRENCY DOWNLOAD_TIMEOUT
     export CATEGORY TAG AUTHOR MATCH LIMIT FORCE DRY_RUN
     export RESULT_FILE DOWNLOADER
