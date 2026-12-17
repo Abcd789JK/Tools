@@ -1,73 +1,98 @@
 # Proxmox VE 换源教程
 
-在 PVE 节点的 Shell 里操作。SSH 工具推荐 [MobaXterm](https://mobaxterm.mobatek.net/download.html)、[FinalShell](https://www.hostbuf.com/t/988.html)。
+按 PVE 9（Debian 13 trixie）写，在节点 Shell 里以 root 执行。PVE 8 已于 2026 年 8 月停止支持，还在 8 的先升级，下面的命令不要直接套。SSH 工具推荐 [MobaXterm](https://mobaxterm.mobatek.net/download.html)、[FinalShell](https://www.hostbuf.com/t/988.html)。
 
-## 企业源
-
-```bash
-cat << EOF > /etc/apt/sources.list.d/pve-enterprise.list
-deb https://mirrors.tuna.tsinghua.edu.cn/proxmox/debian/pve bookworm pve-no-subscription
-EOF
-```
+源用清华。想用中科大，把命令里的 `mirrors.tuna.tsinghua.edu.cn` 换成 `mirrors.ustc.edu.cn`，路径一样。
 
 ## Debian 源
 
-二选一。下面的源也适用于 Debian 12，包括 LXC 里装的系统。
-
-清华：
+PVE 9 的源是 deb822 格式，文件在 `/etc/apt/sources.list.d/debian.sources`，整份覆盖：
 
 ```bash
-cat << EOF > /etc/apt/sources.list
-deb https://mirrors.tuna.tsinghua.edu.cn/debian/ bookworm main contrib non-free non-free-firmware
-deb https://mirrors.tuna.tsinghua.edu.cn/debian/ bookworm-updates main contrib non-free non-free-firmware
-deb https://mirrors.tuna.tsinghua.edu.cn/debian/ bookworm-backports main contrib non-free non-free-firmware
-deb https://mirrors.tuna.tsinghua.edu.cn/debian-security bookworm-security main contrib non-free non-free-firmware
+cat > /etc/apt/sources.list.d/debian.sources <<'EOF'
+Types: deb
+URIs: https://mirrors.tuna.tsinghua.edu.cn/debian
+Suites: trixie trixie-updates trixie-backports
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: https://mirrors.tuna.tsinghua.edu.cn/debian-security
+Suites: trixie-security
+Components: main contrib non-free non-free-firmware
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
 EOF
 ```
 
-中科大：
+LXC 里的 Debian 13 同样适用。Debian 12 把 `trixie` 换成 `bookworm`。
+
+## PVE 无订阅源
+
+先禁用企业源，不然 `apt update` 报 401：
 
 ```bash
-cat << EOF > /etc/apt/sources.list
-deb https://mirrors.ustc.edu.cn/debian/ bookworm main contrib non-free non-free-firmware
-deb https://mirrors.ustc.edu.cn/debian/ bookworm-updates main contrib non-free non-free-firmware
-deb https://mirrors.ustc.edu.cn/debian/ bookworm-backports main contrib non-free non-free-firmware
-deb https://mirrors.ustc.edu.cn/debian-security bookworm-security main contrib non-free non-free-firmware
+echo 'Enabled: no' >> /etc/apt/sources.list.d/pve-enterprise.sources
+```
+
+再加无订阅源：
+
+```bash
+cat > /etc/apt/sources.list.d/proxmox.sources <<'EOF'
+Types: deb
+URIs: https://mirrors.tuna.tsinghua.edu.cn/proxmox/debian/pve
+Suites: trixie
+Components: pve-no-subscription
+Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
 EOF
 ```
 
-## Ceph 源（修 401 错误）
+## Ceph 源
+
+不用 Ceph 可以跳过换源，但企业 Ceph 源不处理一样报 401，二选一。
+
+直接禁用：
 
 ```bash
-cat << EOF > /etc/apt/sources.list.d/ceph.list
-deb https://mirrors.ustc.edu.cn/proxmox/debian/ceph-quincy bookworm no-subscription
+echo 'Enabled: no' >> /etc/apt/sources.list.d/ceph.sources
+```
+
+或换成无订阅源。先看原来是 `ceph-squid` 还是 `ceph-tentacle`，保持不变，只换镜像和 Components：
+
+```bash
+grep URIs /etc/apt/sources.list.d/ceph.sources
+
+cat > /etc/apt/sources.list.d/ceph.sources <<'EOF'
+Types: deb
+URIs: https://mirrors.tuna.tsinghua.edu.cn/proxmox/debian/ceph-tentacle
+Suites: trixie
+Components: no-subscription
+Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
 EOF
 ```
 
-## pve 无订阅源
+上面按 `ceph-tentacle` 写。9.0 / 9.1 装的是 `ceph-squid`，把 `tentacle` 换成 `squid`。
+
+## LXC 模板源
 
 ```bash
-cat << EOF > /etc/apt/sources.list.d/pve-no-subscription.list
-deb https://mirrors.tuna.tsinghua.edu.cn/proxmox/debian bookworm pve-no-subscription
-EOF
+echo 'aplinfo_url: https://mirrors.tuna.tsinghua.edu.cn/proxmox/images/aplinfo-pve-9.dat' >> /etc/pve/datacenter.cfg
 ```
 
-## LXC 源
-
-```bash
-sed -i 's|http://download.proxmox.com|https://mirrors.tuna.tsinghua.edu.cn/proxmox|g' /usr/share/perl5/PVE/APLInfo.pm
-```
+`datacenter.cfg` 里已有 `aplinfo_url` 的改那一行，不要重复加。
 
 ## 删除订阅弹窗
 
-执行完注销 PVE 登录，重新打开浏览器。
-
 ```bash
-sed -Ezi.bak "s/(Ext.Msg.show\(\{\s+title: gettext\('No valid sub)/void\(\{ \/\/\1/g" /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js && systemctl restart pveproxy.service
+sed -i.bak "s/checked_command: function (orig_cmd) {/checked_command: function (orig_cmd) { orig_cmd(); return;/" /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js && systemctl restart pveproxy.service
+grep -c 'orig_cmd(); return;' /usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js
 ```
 
-## 重启网络服务
+`grep` 输出 `1` 才算改上，输出 `0` 说明版本变了、命令没匹配上。执行完浏览器强制刷新（Ctrl + Shift + R）。`proxmox-widget-toolkit` 更新后弹窗会回来，重新执行一遍。
+
+## 更新系统
 
 ```bash
-systemctl restart pvedaemon.service
+apt update && apt dist-upgrade -y
 ```
+
+`apt update` 不报 401、404，换源就成了。

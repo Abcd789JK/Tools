@@ -1,21 +1,13 @@
 # Linux 系统安装 AdGuardHome 教程
 
-适用于 Alpine、Debian、Ubuntu。SSH 工具推荐 [MobaXterm](https://mobaxterm.mobatek.net/download.html)、[FinalShell](https://www.hostbuf.com/t/988.html)。
-
-升级更新前先换好源，[点这里看 LXC 源](https://github.com/axcsz/Collect/wiki/Proxmox-VE-%E7%B3%BB%E7%BB%9F-%E6%8D%A2%E6%BA%90%E6%95%99%E7%A8%8B)。用第三方工具登录的，先开启允许登录，[点这里看怎么开](https://github.com/axcsz/Collect/wiki/Linux-%E7%B3%BB%E7%BB%9F-ROOT-%E8%BF%9C%E7%A8%8B%E7%99%BB%E9%99%86%E5%BC%80%E5%90%AF%E6%95%99%E7%A8%8B)。
+适用于 Alpine、Debian、Ubuntu，以 root 执行。SSH 工具推荐 [MobaXterm](https://mobaxterm.mobatek.net/download.html)、[FinalShell](https://www.hostbuf.com/t/988.html)。
 
 ## Debian / Ubuntu
-
-更新系统：
-
-```bash
-apt update && apt dist-upgrade -y
-```
 
 装依赖：
 
 ```bash
-apt install -y curl git wget nano
+apt update && apt install -y curl
 ```
 
 一键安装：
@@ -24,28 +16,33 @@ apt install -y curl git wget nano
 curl -s -S -L https://raw.githubusercontent.com/AdguardTeam/AdGuardHome/master/scripts/install.sh | sh -s -- -v
 ```
 
-国内加速地址：
+国内直连 `raw.githubusercontent.com` 不通的话，先让机器走代理再装。脚本是直接执行的，别用网上找的加速镜像。
+
+Ubuntu 的 `systemd-resolved` 占着 53 端口，AdGuardHome 的 DNS 起不来，装完处理一下。Debian 一般没这个问题，先 `ss -tulpn | grep :53` 看有没有输出，没有就跳过：
 
 ```bash
-curl -s -S -L https://mirror.ghproxy.com/https://raw.githubusercontent.com/AdguardTeam/AdGuardHome/master/scripts/install.sh | sh -s -- -v
+mkdir -p /etc/systemd/resolved.conf.d
+cat > /etc/systemd/resolved.conf.d/adguardhome.conf <<'EOF'
+[Resolve]
+DNS=127.0.0.1
+DNSStubListener=no
+EOF
+ln -sf /run/systemd/resolve/resolv.conf /etc/resolv.conf
+systemctl restart systemd-resolved
+systemctl restart AdGuardHome
 ```
 
 ## Alpine
 
-更新系统：
-
 ```bash
-apk update && apk upgrade
-```
-
-装依赖：
-
-```bash
-apk add curl
-```
-
-一键安装：
-
-```bash
+apk update && apk add curl
 curl -s -S -L https://raw.githubusercontent.com/AdguardTeam/AdGuardHome/master/scripts/install.sh | sh -s -- -v
 ```
+
+脚本会自动注册 OpenRC 服务。
+
+## 装完初始化
+
+浏览器打开 `http://机器IP:3000`，按向导设管理员帐号、DNS 监听 53 端口、管理页面端口。设完把路由器 DHCP 下发的 DNS 改成这台机器的 IP。
+
+看服务状态：Debian / Ubuntu 用 `systemctl status AdGuardHome`，Alpine 用 `rc-service AdGuardHome status`。
