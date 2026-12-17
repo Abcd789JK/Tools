@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-17 08:41:13
+# date   : 2026-12-17 15:46:30
 # author : ChatGPT JK789
-# ver    : 0.1.18
+# ver    : 0.1.19
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -42,7 +42,9 @@ jobs:
       added: ${{ steps.collect.outputs.added }}
       modified: ${{ steps.collect.outputs.modified }}
       deleted: ${{ steps.collect.outputs.deleted }}
-      files: ${{ steps.collect.outputs.files }}
+      added_files: ${{ steps.collect.outputs.added_files }}
+      modified_files: ${{ steps.collect.outputs.modified_files }}
+      deleted_files: ${{ steps.collect.outputs.deleted_files }}
       failures: ${{ steps.collect.outputs.failures }}
       pushed: ${{ steps.collect.outputs.pushed }}
       elapsed: ${{ steps.collect.outputs.elapsed }}
@@ -339,7 +341,9 @@ jobs:
                   echo "added=0"
                   echo "modified=0"
                   echo "deleted=0"
-                  echo "files="
+                  echo "added_files="
+                  echo "modified_files="
+                  echo "deleted_files="
                   echo "pushed=skip"
               } >> "$GITHUB_ENV"
               exit 0
@@ -359,11 +363,16 @@ jobs:
               echo "deleted=${deleted}"
           } >> "$GITHUB_ENV"
 
-          # awk 取前 20 行防 SIGPIPE
           {
-              echo "files<<__EOF__"
-              git diff --cached --name-only | awk 'NR<=20{print "- "$0}'
-              echo "__EOF__"
+              echo "added_files<<__ADDED_EOF__"
+              awk -F'\t' '$1=="A"{print $2}' <<< "$name_status"
+              echo "__ADDED_EOF__"
+              echo "modified_files<<__MODIFIED_EOF__"
+              awk -F'\t' '$1=="M"{print $2}' <<< "$name_status"
+              echo "__MODIFIED_EOF__"
+              echo "deleted_files<<__DELETED_EOF__"
+              awk -F'\t' '$1=="D"{print $2}' <<< "$name_status"
+              echo "__DELETED_EOF__"
           } >> "$GITHUB_ENV"
 
           git commit -m "Auto Update Ruleset $(date +'%Y-%m-%d %H:%M:%S')"
@@ -420,9 +429,15 @@ jobs:
               echo "elapsed=${elapsed}"
           } >> "$GITHUB_OUTPUT"
           {
-              echo 'files<<__FILES_EOF_9f3a__'
-              echo "${files:-}"
-              echo '__FILES_EOF_9f3a__'
+              echo 'added_files<<__ADDED_EOF_9f3a__'
+              echo "${added_files:-}"
+              echo '__ADDED_EOF_9f3a__'
+              echo 'modified_files<<__MODIFIED_EOF_9f3a__'
+              echo "${modified_files:-}"
+              echo '__MODIFIED_EOF_9f3a__'
+              echo 'deleted_files<<__DELETED_EOF_9f3a__'
+              echo "${deleted_files:-}"
+              echo '__DELETED_EOF_9f3a__'
           } >> "$GITHUB_OUTPUT"
 
   # 通知 Job：只用 Telegram 凭据
@@ -444,27 +459,70 @@ jobs:
           ADDED: ${{ needs.sync.outputs.added }}
           MODIFIED: ${{ needs.sync.outputs.modified }}
           DELETED: ${{ needs.sync.outputs.deleted }}
-          FILES: ${{ needs.sync.outputs.files }}
+          ADDED_FILES: ${{ needs.sync.outputs.added_files }}
+          MODIFIED_FILES: ${{ needs.sync.outputs.modified_files }}
+          DELETED_FILES: ${{ needs.sync.outputs.deleted_files }}
+          FAILURES: ${{ needs.sync.outputs.failures }}
         run: |
           set -Eeuo pipefail
 
           echo "time=$(date +'%Y-%m-%d %H:%M:%S')" >> "$GITHUB_OUTPUT"
           echo "elapsed=${ELAPSED:-0}" >> "$GITHUB_OUTPUT"
 
-          if [[ "$CHANGED" == "true" ]]; then
+          # 变更详细：为 0 的项不显示，全为 0 不显示整段
+          parts=()
+          num="${ADDED:-0}"
+          if [[ "$num" == "unknown" ]]; then parts+=("新增 未知")
+          elif [[ "$num" =~ ^[0-9]+$ ]] && (( num > 0 )); then parts+=("新增 ${num}"); fi
+          num="${MODIFIED:-0}"
+          if [[ "$num" == "unknown" ]]; then parts+=("修改 未知")
+          elif [[ "$num" =~ ^[0-9]+$ ]] && (( num > 0 )); then parts+=("修改 ${num}"); fi
+          num="${DELETED:-0}"
+          if [[ "$num" == "unknown" ]]; then parts+=("删除 未知")
+          elif [[ "$num" =~ ^[0-9]+$ ]] && (( num > 0 )); then parts+=("删除 ${num}"); fi
+          num="${FAILURES:-0}"
+          if [[ "$num" == "unknown" ]]; then parts+=("失败 未知")
+          elif [[ "$num" =~ ^[0-9]+$ ]] && (( num > 0 )); then parts+=("失败 ${num}"); fi
+          if (( ${#parts[@]} > 0 )); then
+              joined="$(IFS='/' ; echo "${parts[*]}")"
               {
-                  echo 'diff_text<<__DIFF_EOF_9f3a__'
-                  echo '📈 <b>变更统计</b>'
-                  echo "新增 ${ADDED:-0} / 修改 ${MODIFIED:-0} / 删除 ${DELETED:-0}"
-                  echo ""
-                  echo '📂 <b>变更文件</b>'
-                  echo "<pre>${FILES}</pre>"
-                  echo '__DIFF_EOF_9f3a__'
+                  echo 'detail_text<<__DETAIL_EOF__'
+                  echo ''
+                  echo ''
+                  echo '📈 <b>变更详细</b>'
+                  echo "• 规则：${joined//\// / }"
+                  echo '__DETAIL_EOF__'
               } >> "$GITHUB_OUTPUT"
           else
-              echo "diff_text=" >> "$GITHUB_OUTPUT"
+              echo "detail_text=" >> "$GITHUB_OUTPUT"
           fi
 
+          # 变更文件：➕ 新增、🔄 修改、🗑️ 删除、⚠️ 跳过/失败，最多列 50 个
+          file_lines=()
+          while IFS= read -r name; do
+              [[ -n "$name" ]] && file_lines+=("➕ ${name}")
+          done <<< "${ADDED_FILES:-}"
+          while IFS= read -r name; do
+              [[ -n "$name" ]] && file_lines+=("🔄 ${name}")
+          done <<< "${MODIFIED_FILES:-}"
+          while IFS= read -r name; do
+              [[ -n "$name" ]] && file_lines+=("🗑️ ${name}")
+          done <<< "${DELETED_FILES:-}"
+          if (( ${#file_lines[@]} > 0 )); then
+              {
+                  echo 'files_text<<__FILES_TEXT_EOF__'
+                  echo ''
+                  echo ''
+                  echo '📂 <b>变更文件</b>'
+                  printf '%s\n' "${file_lines[@]:0:50}"
+                  if (( ${#file_lines[@]} > 50 )); then
+                      echo "…等 ${#file_lines[@]} 个文件"
+                  fi
+                  echo '__FILES_TEXT_EOF__'
+              } >> "$GITHUB_OUTPUT"
+          else
+              echo "files_text=" >> "$GITHUB_OUTPUT"
+          fi
       - name: 发送 Telegram 通知
         # 前置失败也发通知
         if: ${{ always() && env.HAS_TELEGRAM == 'true' }}
@@ -484,10 +542,7 @@ jobs:
 
             🎯 状态：${{ needs.sync.result == 'success' && '成功' || (needs.sync.result == 'failure' && '失败' || (needs.sync.result == 'cancelled' && '已取消' || '未执行')) }}
             📊 更新：${{ needs.sync.outputs.changed == 'true' && '本次有更新' || (needs.sync.outputs.changed == 'false' && '本次无更新' || '未执行到提交阶段') }}
-            🚀 推送：${{ needs.sync.outputs.pushed == 'true' && '推送成功' || (needs.sync.outputs.pushed == 'false' && '推送失败' || (needs.sync.outputs.pushed == 'skip' && '无变更，未推送' || '未执行到推送阶段')) }}
-            ⚠️ 下载失败：${{ (needs.sync.outputs.failures == 'unknown' || needs.sync.outputs.failures == '') && '未知（未执行到下载统计）' || format('{0} 个', needs.sync.outputs.failures) }}
-
-            ${{ steps.notice.outputs.diff_text }}
+            🚀 推送：${{ needs.sync.outputs.pushed == 'true' && '推送成功' || (needs.sync.outputs.pushed == 'false' && '推送失败' || (needs.sync.outputs.pushed == 'skip' && '无变更，未推送' || '未执行到推送阶段')) }}${{ steps.notice.outputs.detail_text }}${{ steps.notice.outputs.files_text }}
 
   # 清理 Job：删本工作流旧运行记录
   cleanup:
