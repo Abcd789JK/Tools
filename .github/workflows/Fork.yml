@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-16 19:27:41
+# date   : 2026-12-17 08:41:13
 # author : ChatGPT JK789
-# ver    : 0.1.17
+# ver    : 0.1.18
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -27,8 +27,7 @@ defaults:
 
 env:
   TZ: Asia/Hong_Kong
-  UPSTREAM_REPO: Abcd789JK/Tools
-  UPSTREAM_BRANCH: main
+  TARGET_BRANCH: ${{ github.ref_name }}
   DOWNLOAD_PARALLEL: '8'
 
 jobs:
@@ -56,15 +55,128 @@ jobs:
           # 先置 unknown，统计后覆盖
           echo "failures=unknown" >> "$GITHUB_ENV"
 
-      - name: 检出上游仓库
+      - name: 检出仓库
         # 固定 SHA；行尾版本注释勿删，Dependabot 靠它识别
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ env.UPSTREAM_REPO }}
-          ref: ${{ env.UPSTREAM_BRANCH }}
+          ref: ${{ env.TARGET_BRANCH }}
           path: Tools-repo
           token: ${{ secrets.GITHUB_TOKEN }}
           fetch-depth: 1
+
+      - name: 读取规则来源
+        working-directory: ${{ github.workspace }}/Tools-repo
+        run: |
+          set -Eeuo pipefail
+
+          conf=".github/ruleset-sources.conf"
+          manifest="${RUNNER_TEMP}/ruleset-manifest.tsv"
+          critical="${RUNNER_TEMP}/ruleset-critical.txt"
+          copy_map="${RUNNER_TEMP}/surge-copy-targets.txt"
+          merges="${RUNNER_TEMP}/ruleset-merges.tsv"
+          : > "$manifest"
+          : > "$critical"
+          : > "$copy_map"
+          : > "$merges"
+
+          fail() {
+              echo "::error::${conf} 第 $1 行：$2"
+              echo "failure_reason=规则来源配置有误（第 $1 行：$2）" >> "$GITHUB_ENV"
+              exit 1
+          }
+          trim() {
+              local s="$1"
+              s="${s#"${s%%[![:space:]]*}"}"
+              s="${s%"${s##*[![:space:]]}"}"
+              printf '%s' "$s"
+          }
+
+          declare -A seen=() copy_seen=() merge_seen=()
+          downloads=0
+          criticals=0
+          copies=0
+          merge_groups=0
+          line_no=0
+          while IFS= read -r raw || [[ -n "$raw" ]]; do
+              line_no=$((line_no + 1))
+              line="$(trim "$raw")"
+              [[ -z "$line" || "$line" == \#* ]] && continue
+              IFS='|' read -r f1 f2 f3 extra <<< "$line"
+              [[ -z "${extra:-}" ]] || fail "$line_no" "字段过多，一行只能有三个字段"
+              f1="$(trim "${f1:-}")"
+              f2="$(trim "${f2:-}")"
+              f3="$(trim "${f3:-}")"
+
+              if [[ "$f1" == "merge" ]]; then
+                  output="$f2"
+                  inputs="$f3"
+                  [[ "$output" == Ruleset/*.list && "$output" != *".."* ]] \
+                      || fail "$line_no" "合并输出必须是 Ruleset/ 下的 .list：${output}"
+                  [[ -n "$inputs" ]] || fail "$line_no" "合并输入为空：${output}"
+                  [[ -z "${merge_seen[$output]:-}" ]] || fail "$line_no" "合并输出重复：${output}"
+                  merge_seen["$output"]=1
+                  printf '%s\t%s\n' "$output" "$inputs" >> "$merges"
+                  merge_groups=$((merge_groups + 1))
+                  continue
+              fi
+
+              dest="$f1"
+              url="$f2"
+              flags="$f3"
+              [[ "$dest" == Ruleset/* && "$dest" != *".."* && "$dest" != *[[:space:]]* \
+                  && ( "$dest" == *.list || "$dest" == *.mrs ) ]] \
+                  || fail "$line_no" "目标路径必须是 Ruleset/ 下的 .list 或 .mrs：${dest}"
+              [[ "$url" == https://* && "$url" != *[[:space:]]* ]] \
+                  || fail "$line_no" "URL 必须是 https 地址：${url}"
+              [[ -z "${seen[$dest]:-}" ]] || fail "$line_no" "目标路径重复：${dest}"
+              seen["$dest"]=1
+
+              if [[ -n "$flags" ]]; then
+                  IFS=',' read -ra flag_list <<< "$flags"
+                  for flag in "${flag_list[@]}"; do
+                      flag="$(trim "$flag")"
+                      case "$flag" in
+                          critical)
+                              echo "$dest" >> "$critical"
+                              criticals=$((criticals + 1))
+                              ;;
+                          copy=Media|copy=Other)
+                              [[ "$dest" == Ruleset/Surge/Temporary/* ]] \
+                                  || fail "$line_no" "copy 只用于 Temporary 分片：${dest}"
+                              target="Ruleset/Surge/${flag#copy=}/$(basename "$dest")"
+                              [[ -z "${copy_seen[$target]:-}" ]] \
+                                  || fail "$line_no" "复制目标重复：${target}"
+                              copy_seen["$target"]=1
+                              echo "$target" >> "$copy_map"
+                              copies=$((copies + 1))
+                              ;;
+                          *)
+                              fail "$line_no" "未知标记：${flag}"
+                              ;;
+                      esac
+                  done
+              fi
+
+              printf '%s\t%s\n' "$dest" "$url" >> "$manifest"
+              downloads=$((downloads + 1))
+          done < "$conf"
+
+          (( downloads > 0 )) || fail 0 "没有任何下载来源"
+          for target in "${!copy_seen[@]}"; do
+              [[ -z "${seen[$target]:-}" && -z "${merge_seen[$target]:-}" ]] \
+                  || fail 0 "复制目标与下载或合并输出重复：${target}"
+          done
+          while IFS=$'\t' read -r output inputs; do
+              [[ -z "${seen[$output]:-}" ]] \
+                  || fail 0 "合并输出与下载目标重复：${output}"
+              read -ra input_list <<< "$inputs"
+              for input in "${input_list[@]}"; do
+                  [[ -n "${seen[$input]:-}" ]] \
+                      || fail 0 "合并输入不在下载来源里：${input}（输出 ${output}）"
+              done
+          done < "$merges"
+
+          echo "规则来源：下载 ${downloads} 条，关键源 ${criticals} 个，复制 ${copies} 个，合并 ${merge_groups} 组"
 
       - name: 下载 mihomo 规则
         working-directory: ${{ github.workspace }}/Tools-repo
@@ -76,64 +188,16 @@ jobs:
             Ruleset/mihomo/geoip \
             Ruleset/mihomo/geosite
 
-          # 目标路径 => 上游 URL
-          declare -A files=(
-            # mihomo geosite
-            ["Ruleset/mihomo/geosite/Ads_all.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.mrs"
-            ["Ruleset/mihomo/geosite/Local.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/private.mrs"
-            ["Ruleset/mihomo/geosite/China.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs"
-            ["Ruleset/mihomo/geosite/Openai.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/openai.mrs"
-            ["Ruleset/mihomo/geosite/PayPal.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/paypal.mrs"
-            ["Ruleset/mihomo/geosite/Apple.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple.mrs"
-            ["Ruleset/mihomo/geosite/Apple@cn.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple@cn.mrs"
-            ["Ruleset/mihomo/geosite/Global.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs"
-            ["Ruleset/mihomo/geosite/GlobalGFW.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/gfw.mrs"
-            ["Ruleset/mihomo/geosite/Google.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/google.mrs"
-            ["Ruleset/mihomo/geosite/YouTube.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/youtube.mrs"
-            ["Ruleset/mihomo/geosite/Steam.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/steam.mrs"
-            ["Ruleset/mihomo/geosite/Steam@cn.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/steam@cn.mrs"
-            ["Ruleset/mihomo/geosite/Epic.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/epicgames.mrs"
-            ["Ruleset/mihomo/geosite/Facebook.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/facebook.mrs"
-            ["Ruleset/mihomo/geosite/Instagram.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/instagram.mrs"
-            ["Ruleset/mihomo/geosite/Twitter.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/twitter.mrs"
-            ["Ruleset/mihomo/geosite/Telegram.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/telegram.mrs"
-            ["Ruleset/mihomo/geosite/Line.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/line.mrs"
-            ["Ruleset/mihomo/geosite/GitHub.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/github.mrs"
-            ["Ruleset/mihomo/geosite/OneDrive.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/onedrive.mrs"
-            ["Ruleset/mihomo/geosite/Microsoft.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/microsoft.mrs"
-            ["Ruleset/mihomo/geosite/Microsoft@cn.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/microsoft@cn.mrs"
-            ["Ruleset/mihomo/geosite/Tiktok.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/tiktok.mrs"
-            ["Ruleset/mihomo/geosite/Bilibili.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/bilibili.mrs"
-            ["Ruleset/mihomo/geosite/Disney.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/disney.mrs"
-            ["Ruleset/mihomo/geosite/Netflix.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/netflix.mrs"
-            ["Ruleset/mihomo/geosite/Spotify.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/spotify.mrs"
-            ["Ruleset/mihomo/geosite/Talkatone.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/talkatone.mrs"
+          manifest="${RUNNER_TEMP}/ruleset-manifest.tsv"
 
-            # mihomo geoip
-            ["Ruleset/mihomo/geoip/Local.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/private.mrs"
-            ["Ruleset/mihomo/geoip/China.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs"
-            ["Ruleset/mihomo/geoip/Netflix.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/netflix.mrs"
-            ["Ruleset/mihomo/geoip/Twitter.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/twitter.mrs"
-            ["Ruleset/mihomo/geoip/Telegram.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/telegram.mrs"
-            ["Ruleset/mihomo/geoip/Facebook.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/facebook.mrs"
-            ["Ruleset/mihomo/geoip/Google.mrs"]="https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/google.mrs"
-          )
-
-          # 生成下载清单
+          # 成功/失败标记分文件写，汇总对账
           workdir="$(mktemp -d)"
           trap 'rm -rf "$workdir"' EXIT
-          # 成功/失败标记分文件写，汇总对账
           fail_dir="$workdir/failures"
           ok_dir="$workdir/successes"
           mkdir -p "$fail_dir" "$ok_dir"
           fail_log="$workdir/failures.log"
           export fail_dir ok_dir
-
-          manifest="$workdir/manifest.tsv"
-          : > "$manifest"
-          for dest in "${!files[@]}"; do
-              printf '%s\t%s\n' "$dest" "${files[$dest]}" >> "$manifest"
-          done
 
           # 单文件下载，校验通过才落盘
           fetch_one() {
@@ -199,14 +263,7 @@ jobs:
           export -f fetch_one
 
           # 关键源，任一失败中止
-          critical_dests=(
-              Ruleset/mihomo/geosite/Ads_all.mrs
-              Ruleset/mihomo/geosite/China.mrs
-              Ruleset/mihomo/geosite/Local.mrs
-              Ruleset/mihomo/geosite/Global.mrs
-              Ruleset/mihomo/geoip/China.mrs
-              Ruleset/mihomo/geoip/Local.mrs
-          )
+          mapfile -t critical_dests < "${RUNNER_TEMP}/ruleset-critical.txt"
 
           echo "开始并发下载（并行度 ${DOWNLOAD_PARALLEL}）……"
           xargs_rc=0
@@ -317,8 +374,8 @@ jobs:
               # 重试前清未完成的 rebase
               git rebase --abort >/dev/null 2>&1 || true
               # pull/push 单步超时后重试
-              if timeout 120 git pull --rebase origin "${UPSTREAM_BRANCH}" \
-                    && timeout 120 git push origin "HEAD:${UPSTREAM_BRANCH}"; then
+              if timeout 120 git pull --rebase origin "${TARGET_BRANCH}" \
+                    && timeout 120 git push origin "HEAD:${TARGET_BRANCH}"; then
                   pushed=1
                   break
               fi
@@ -375,6 +432,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 5
+    env:
+      # 没配 Telegram secret 时跳过通知
+      HAS_TELEGRAM: ${{ secrets.TELEGRAM_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
     steps:
       - name: 收集时间与变更详情
         id: notice
@@ -407,7 +467,7 @@ jobs:
 
       - name: 发送 Telegram 通知
         # 前置失败也发通知
-        if: always()
+        if: ${{ always() && env.HAS_TELEGRAM == 'true' }}
         # 固定 SHA；行尾版本注释勿删
         uses: appleboy/telegram-action@68ac04bda0e0f4755e24649161566b4b6732cc83 # v1.1.2
         with:

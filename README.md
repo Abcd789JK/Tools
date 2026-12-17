@@ -35,6 +35,15 @@ Surge 规则从 `Ruleset/Surge/` 拿文件自己导入。静态文件，不会�
 
 更新不定期，想起来就改。改了什么看提交记录。
 
+## Fork 后自己跑
+
+`Fork.yml` 定时拉 mihomo 的 `.mrs` 规则。Fork 后不会自己更新，要手动开一次：
+
+1. 在 fork 的 Actions 页把 workflow Enable。公开仓库 fork 后定时任务默认禁用，不开就不跑。
+2. Settings → Actions → General → Workflow permissions 选 Read and write permissions，不然跑完推不回去。
+3. 规则来源在 `.github/ruleset-sources.conf`，加删改那一个文件就行，格式看文件头注释，不用动 yml。
+4. Telegram 通知可选。不配 secret 自动跳过；要通知就加 `TELEGRAM_TOKEN` 和 `TELEGRAM_CHAT_ID` 两个 secret。
+
 ## 常见问题
 
 **mihomo 从哪装？**
@@ -65,7 +74,6 @@ Surge 规则从 `Ruleset/Surge/` 拿文件自己导入。静态文件，不会�
 
 ## 特别说明
 
-- 禁止 Fork。
 - 禁止转载或发布到国内平台。
 - 不要用于商业或非法目的，后果自负。
 - 下载后 24 小时内从计算机或手机中完全删除。
