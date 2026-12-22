@@ -36,10 +36,10 @@ bash GitHub_Repo_Sync_Win.sh --menu  # 兼容旧定时任务，等价于上一�
 
 - 前三段必填：日志里显示的别名、远程地址、本地路径。顺序不能换，老的三字段配置继续有效。
 - 第四段是目标推送分支，可以直接写 `main`，也可以写 `push_branch=main`。不写默认 `main`。格式写错的整条跳过，不猜。
-- 配置按 shell 语法加载，可以用 `if [[ "$OSTYPE" == "linux-gnu"* ]]` 分开写 Linux 和 Windows 的 `ACCOUNTS`。
+- 配置按 shell 语法加载。示例用 `case "$OSTYPE"` 按系统选仓库根目录 `GITHUB_BASE_DIR`（Linux 是 `/root/GitHub`，Windows Git Bash 的 `msys`、`cygwin` 都用 `/d/Development/GitHub`），`ACCOUNTS` 清单只写一份，本地目录拼根目录。
 - 仓库数量不限，别名和地址可以重复，同名账户靠仓库名区分。
 
-现成示例在 `.env.example`，Linux 和 Windows 两套都有。
+现成示例在 `.env.example`，Linux 和 Windows 共用同一份。
 
 ### 同步时脚本会做什么
 
