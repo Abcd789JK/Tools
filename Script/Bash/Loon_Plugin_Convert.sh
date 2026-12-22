@@ -3,26 +3,23 @@
 # --------------------------------------------------
 # name   : Loon_Plugin_Convert.sh
 # desc   : 批量将 Loon 插件转换为 Surge 模块，支持多 JSON 订阅源、并发与增量转换
-# date   : 2026-12-16 19:15:17
+# date   : 2026-12-22 10:38:08
 # author : ChatGPT JK789
-# ver    : 2.4.8
+# ver    : 2.4.9
 # --------------------------------------------------
 
 set -Eeuo pipefail
 
-# 任务结果通知状态
 TASK_ERROR_MSG=''
 TASK_SUMMARY=''
 TASK_DETAIL=''
 TASK_CHANGED=''
 TASK_TMP_DIR=''
-# 来源显示顺序
 SOURCE_NAMES=()
 
-# 检查 Root 权限
 if (( EUID != 0 )); then
-    printf '[ERROR] 此脚本必须以 root 权限运行。\n' >&2
-    printf '请使用以下命令重新运行（已保留原有参数）：\n  sudo -- bash %q' "$0" >&2
+    printf '[ERROR] 需 root 权限运行\n' >&2
+    printf '重新运行（参数已保留）：\n  sudo -- bash %q' "$0" >&2
     if (( $# > 0 )); then
         printf ' %q' "$@" >&2
     fi
@@ -31,7 +28,7 @@ if (( EUID != 0 )); then
 fi
 
 # 脚本版本，须与文件头 ver 一致
-readonly SCRIPT_VERSION="2.4.8"
+readonly SCRIPT_VERSION="2.4.9"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || {
     printf '[ERROR] 无法定位脚本目录\n' >&2
@@ -39,7 +36,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || {
 }
 readonly SCRIPT_DIR
 
-# 全局常量与默认配置
 readonly SCRIPT_NAME='Loon 插件转 Surge 模块脚本'
 readonly SCRIPT_DESCRIPTION='批量将 Loon 插件转换为 Surge 模块，支持多 JSON 订阅源、并发与增量转换'
 readonly SCRIPT_AUTHOR='ChatGPT JK789'
@@ -50,7 +46,6 @@ readonly DEFAULT_SCRIPT_HUB_URL=''
 # 转换参数：type 源格式，target 目标格式
 readonly DEFAULT_CONVERT_TYPE=''
 readonly DEFAULT_CONVERT_TARGET=''
-# 输出目录
 readonly DEFAULT_OUTPUT_DIR=''
 # 并发数，建议 5-10
 readonly DEFAULT_CONCURRENCY=''
@@ -65,7 +60,6 @@ readonly DEFAULT_TELEGRAM_TOKEN=''
 readonly DEFAULT_CHAT_ID=''
 readonly DEFAULT_TG_API='https://api.telegram.org'
 
-# 内置值初始化，.env 覆盖
 SCRIPT_HUB_URL="$DEFAULT_SCRIPT_HUB_URL"
 CONVERT_TYPE="$DEFAULT_CONVERT_TYPE"
 CONVERT_TARGET="$DEFAULT_CONVERT_TARGET"
@@ -76,7 +70,6 @@ JSON_SOURCES=("${DEFAULT_JSON_SOURCES[@]:-}")
 TELEGRAM_TOKEN="$DEFAULT_TELEGRAM_TOKEN"
 CHAT_ID="$DEFAULT_CHAT_ID"
 TG_API="$DEFAULT_TG_API"
-# 进度提示步长
 readonly PROGRESS_STEP=50
 readonly HR="--------------------------------------------------"
 readonly HR_EQ="=================================================="
@@ -90,7 +83,6 @@ COLOR_BLUE=''
 COLOR_CYAN=''
 COLOR_GRAY=''
 
-# 日志颜色，非终端不启用
 setup_colors() {
     if [[ -t 1 && -t 2 && -z "${NO_COLOR+x}" && -n "${TERM:-}" && "$TERM" != 'dumb' ]]; then
         COLOR_RESET=$'\033[0m'
@@ -142,18 +134,16 @@ log_warn() {
     emit_label "$COLOR_YELLOW" '[WARN]' "$*"
 }
 
-# 业务失败日志
 log_fail() {
     emit_label "$COLOR_RED" '[FAIL]' "$*"
 }
 
-# 程序错误日志，记录错误文本
+# 同 log_fail，另记错误文本供通知用
 log_error() {
     TASK_ERROR_MSG="$*"
     emit_label "$COLOR_RED" '[FAIL]' "$*"
 }
 
-# 秒数格式化为耗时文本
 format_duration() {
     local total_seconds="${1:-0}"
     local minutes=$((total_seconds / 60))
@@ -166,7 +156,7 @@ format_duration() {
     fi
 }
 
-# 发送 Telegram 通知，失败静默跳过
+# 发 Telegram 通知，失败只警告不影响退出码
 send_telegram_message() {
     local message="$1"
 
@@ -174,7 +164,7 @@ send_telegram_message() {
         return 0
     fi
     if ! command -v curl >/dev/null 2>&1; then
-        log_warn "未检测到 curl，跳过 Telegram 通知"
+        log_warn "未装 curl，跳过 Telegram 通知"
         return 0
     fi
 
@@ -195,33 +185,30 @@ send_telegram_message() {
 
     # 诊断不含 URL/token/chat_id
     if [[ "$http_code" == '401' ]]; then
-        log_warn "Telegram 通知发送失败：HTTP 401（token 无效或已撤销）"
+        log_warn "Telegram 发送失败：HTTP 401（token 无效或已撤销）"
     elif [[ "$http_code" == '404' ]]; then
-        log_warn "Telegram 通知发送失败：HTTP 404（token 或 chat_id 不正确）"
+        log_warn "Telegram 发送失败：HTTP 404（token 或 chat_id 不正确）"
     elif [[ "$http_code" == '400' ]]; then
-        log_warn "Telegram 通知发送失败：HTTP 400（请求内容或格式被拒绝）"
+        log_warn "Telegram 发送失败：HTTP 400（请求内容或格式被拒绝）"
     elif [[ "$http_code" == '429' ]]; then
-        log_warn "Telegram 通知发送失败：HTTP 429（发送过于频繁）"
+        log_warn "Telegram 发送失败：HTTP 429（发送过于频繁）"
     elif [[ -n "$http_code" && "$http_code" != '000' ]]; then
-        log_warn "Telegram 通知发送失败：HTTP ${http_code}"
+        log_warn "Telegram 发送失败：HTTP ${http_code}"
     else
-        # curl 网络失败按退出码区分
         case "$rc" in
-            6)  log_warn "Telegram 通知发送失败：无法解析 TG_API 域名（检查网络/DNS）" ;;
-            7)  log_warn "Telegram 通知发送失败：无法连接 TG_API（检查网络/代理/防火墙）" ;;
-            28) log_warn "Telegram 通知发送失败：连接 TG_API 超时（检查网络/代理）" ;;
-            *)  log_warn "Telegram 通知发送失败：网络错误（curl 退出码 ${rc}）" ;;
+            6)  log_warn "Telegram 发送失败：无法解析 TG_API 域名（查网络/DNS）" ;;
+            7)  log_warn "Telegram 发送失败：无法连接 TG_API（查网络/代理/防火墙）" ;;
+            28) log_warn "Telegram 发送失败：连接 TG_API 超时（查网络/代理）" ;;
+            *)  log_warn "Telegram 发送失败：网络错误（curl 退出码 ${rc}）" ;;
         esac
     fi
     return 0
 }
 
-# 组装发送结果通知
 notify_task_result() {
     local rc="$1"
     local status_icon status_text message
 
-    # 状态文案：全部成功 / 存在失败
     if (( rc == 0 )) && [[ -z "$TASK_ERROR_MSG" ]]; then
         status_icon='✅'
         status_text='全部成功'
@@ -257,7 +244,6 @@ on_script_exit() {
     exit "$rc"
 }
 
-# 单线分隔线
 hr() {
     printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}" >&2
 }
@@ -266,7 +252,6 @@ hreq() {
     printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}" >&2
 }
 
-# 启动横幅
 print_script_header() {
     hreq
     emit_label "$COLOR_CYAN" '名  称' "$SCRIPT_NAME v$SCRIPT_VERSION"
@@ -276,12 +261,11 @@ print_script_header() {
     hreq
 }
 
-# 加载 .env 覆盖内置配置
 load_config() {
     local env_file="$1"
 
     if [[ ! -f "$env_file" ]]; then
-        log_info "未检测到 .env，使用脚本内置默认配置"
+        log_info "无 .env，用内置默认配置"
         return 0
     fi
 
@@ -289,7 +273,6 @@ load_config() {
     source "$env_file"
 }
 
-# 从 URL 提取域名
 get_domain() {
     local url="$1"
 
@@ -299,7 +282,6 @@ get_domain() {
     printf '%s\n' "$url"
 }
 
-# 下载 URL 到 stdout
 download_to_stdout() {
     local url="$1"
 
@@ -311,7 +293,6 @@ download_to_stdout() {
     fi
 }
 
-# 下载 URL 到文件
 download_to_file() {
     local url="$1"
     local output_file="$2"
@@ -330,12 +311,10 @@ is_valid_module() {
 
     [[ -s "$file_path" ]] || return 1
 
-    # 首个非空字符为 < 判无效
     if grep -qm1 '^[[:space:]]*<' "$file_path"; then
         return 1
     fi
 
-    # 须含 #!name= 或模块段
     if grep -qE '^[[:space:]]*(#!name[[:space:]]*=|\[(General|Rule|Host|URL Rewrite|Map Local|Map Remote|Header Rewrite|Body Rewrite|Script|MITM)\])' "$file_path"; then
         return 0
     fi
@@ -343,18 +322,16 @@ is_valid_module() {
     return 1
 }
 
-# 与本地比对，一致跳过、不同原子替换
+# 与本地比对后原子替换；返回 0 已替换、1 一致跳过、2 写入失败
 install_or_skip() {
     local tmp_file="$1"
     local output_file="$2"
 
-    # 内容一致跳过，不动本地文件
     if [[ -f "$output_file" ]] && cmp -s "$tmp_file" "$output_file"; then
         rm -f "$tmp_file"
         return 1
     fi
 
-    # 内容不同原子替换
     if mv -f "$tmp_file" "$output_file"; then
         return 0
     fi
@@ -376,7 +353,6 @@ collect_plugins_from_json() {
     if (( $# < 2 )); then
         subdir="$(get_domain "$json_url")"
     fi
-    # 记录来源显示名（去重）
     local seen_source=0
     local existing
     for existing in "${SOURCE_NAMES[@]:-}"; do
@@ -388,7 +364,7 @@ collect_plugins_from_json() {
     (( seen_source == 1 )) || SOURCE_NAMES+=("$subdir")
 
     if ! json_content="$(download_to_stdout "$json_url")"; then
-        log_warn "JSON 源下载失败，已跳过：$json_url"
+        log_warn "JSON 源下载失败，跳过：$json_url"
         return 0
     fi
 
@@ -396,13 +372,13 @@ collect_plugins_from_json() {
     plugin_urls="$(printf '%s\n' "$json_content" | grep -oE 'https?://[^"]+\.(lpx|plugin)' | sort -u || true)"
 
     if [[ -z "$plugin_urls" ]]; then
-        log_warn "JSON 源中未找到插件 URL，已跳过：$json_url"
+        log_warn "JSON 源中未找到插件 URL，跳过：$json_url"
         return 0
     fi
 
     while IFS= read -r purl; do
         [[ -z "$purl" ]] && continue
-        # 文件名去后缀，_remove_ads 缩为 _ads
+        # _remove_ads 缩为 _ads
         name="$(basename "$purl")"
         name="${name%.*}"
         name="${name//_remove_ads/_ads}"
@@ -429,7 +405,6 @@ convert_one() {
 
     mkdir -p "$output_dir"
 
-    # Script-Hub 转换接口路径
     convert_url="${SCRIPT_HUB_URL}/file/_start_/${source_url}/_end_/${name}.sgmodule?type=${CONVERT_TYPE}&target=${CONVERT_TARGET}&del=true&jqEnabled=true"
     output_file="${output_dir}/${name}.sgmodule"
     # 勿用 [[ -f ]] && 赋值，set -e 下会终止子 shell
@@ -437,22 +412,20 @@ convert_one() {
         had_local=1
     fi
 
-    # 结果先写临时文件，不覆盖正式模块
+    # 先写临时文件，校验过再替换正式模块
     tmp_result="$(mktemp "${output_dir}/.${name}.XXXXXX")" || {
-        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '临时文件创建失败'
+        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '建临时文件失败'
         return 0
     }
 
-    # 区分下载失败与产物无效
     if ! download_to_file "$convert_url" "$tmp_result"; then
         rm -f "$tmp_result"
-        # 失败保留本地文件
-        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '下载转换结果失败'
+        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '下载失败'
         return 0
     fi
     if ! is_valid_module "$tmp_result"; then
         rm -f "$tmp_result"
-        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '转换结果无效（空文件或错误页）'
+        printf 'fail|%s|%s|%s\n' "$subdir" "$name" '结果无效（空文件或错误页）'
         return 0
     fi
 
@@ -469,13 +442,12 @@ convert_one() {
         fi
     else
         status='fail'
-        reason='写入目标文件失败'
+        reason='写入失败'
     fi
 
     printf '%s|%s|%s|%s\n' "$status" "$subdir" "$name" "$reason"
 }
 
-# 并发批量转换
 convert_all() {
     local source_url
     local info
@@ -499,11 +471,10 @@ convert_all() {
     local -a failed_items=()
     local status subdir name reason seen
 
-    # 建临时目录并查退出状态
-    tmp_dir="$(mktemp -d)" || { log_error "创建临时目录失败"; return 1; }
+    tmp_dir="$(mktemp -d)" || { log_error "建临时目录失败"; return 1; }
     results_file="${tmp_dir}/results"
 
-    # EXIT trap 清理并通知
+    # 交给 EXIT trap 清理
     TASK_TMP_DIR="$tmp_dir"
 
     for source_url in "${!PLUGIN_MAP[@]}"; do
@@ -526,7 +497,6 @@ convert_all() {
         running=$((running + 1))
     done
 
-    # 等剩余子任务完成
     while (( running > 0 )); do
         wait -n || true
         running=$((running - 1))
@@ -537,7 +507,6 @@ convert_all() {
         fi
     done
 
-    # 补报实际完成总数
     if (( done_count > last_report )); then
         log_info "转换进度：${done_count} / ${total_count}"
     fi
@@ -561,7 +530,6 @@ convert_all() {
         (( seen == 1 )) || source_order+=("$subdir")
     done
 
-    # 逐行解析结果并统计
     while IFS='|' read -r status subdir name reason; do
         [[ -n "$status" ]] || continue
         case "$status" in
@@ -592,7 +560,7 @@ convert_all() {
 
     TASK_SUMMARY="新增 ${new_count} / 更新 ${change_count} / 失败 ${fail_count} / 跳过 ${skip_count}（共 ${total_count}）"
     if (( fail_count > 0 )); then
-        TASK_ERROR_MSG="共 ${fail_count} 个插件转换失败，详见运行日志"
+        TASK_ERROR_MSG="${fail_count} 个插件转换失败，详见日志"
     fi
 
     TASK_DETAIL=''
@@ -600,7 +568,6 @@ convert_all() {
         TASK_DETAIL+=$'\n• '"${subdir}：新增 ${source_new["$subdir"]:-0} / 更新 ${source_change["$subdir"]:-0} / 失败 ${source_fail["$subdir"]:-0}"
     done
 
-    # 变更文件清单，非空才组装
     TASK_CHANGED=''
     if (( ${#changed_files[@]} > 0 )); then
         TASK_CHANGED=$'\n\n📂 变更文件'
@@ -617,7 +584,6 @@ convert_all() {
     printf '更新插件：%d\n' "$change_count" >&2
     printf '跳过插件：%d\n' "$skip_count" >&2
     printf '失败插件：%d\n' "$fail_count" >&2
-    # 有失败列名称与原因
     if (( ${#failed_items[@]} > 0 )); then
         local item
         for item in "${failed_items[@]}"; do
@@ -626,7 +592,7 @@ convert_all() {
     fi
     hr
     if (( fail_count > 0 )); then
-        log_warn "转换结束，存在 ${fail_count} 个失败项目"
+        log_warn "转换结束，${fail_count} 个失败"
     else
         log_success "转换完成"
     fi
@@ -634,7 +600,6 @@ convert_all() {
     hreq
 }
 
-# 主入口
 main() {
     local env_file
     local total
@@ -644,7 +609,6 @@ main() {
     local source_index=0
     local subdir_display
 
-    # 任务计时起点
     SECONDS=0
 
     env_file="${SCRIPT_DIR}/.env"
@@ -658,17 +622,14 @@ main() {
         return 1
     fi
 
-    # 配置为空明确报错退出
     if [[ -z "$SCRIPT_HUB_URL" && -z "$CONVERT_TYPE" && -z "$CONVERT_TARGET" && -z "$OUTPUT_DIR" && -z "$CONCURRENCY" && -z "$CHECK_UPDATED" && -z "${JSON_SOURCES[0]:-}" ]]; then
-        log_error "未检测到任何有效配置：请在脚本内置默认配置中填写，或在同一目录创建 .env。"
+        log_error "无有效配置：在脚本内置配置里填，或在同目录建 .env"
         return 1
     fi
-    # 必填项单独校验
     if [[ -z "$SCRIPT_HUB_URL" ]]; then
-        log_error "SCRIPT_HUB_URL 未配置：请在脚本内置默认配置中填写，或在 .env 中设置。"
+        log_error "SCRIPT_HUB_URL 未配置：在内置配置或 .env 里填"
         return 1
     fi
-    # Telegram 配置回退内置值
     TELEGRAM_TOKEN="${TELEGRAM_TOKEN:-$DEFAULT_TELEGRAM_TOKEN}"
     CHAT_ID="${CHAT_ID:-$DEFAULT_CHAT_ID}"
     TG_API="${TG_API:-$DEFAULT_TG_API}"
@@ -688,7 +649,7 @@ main() {
     fi
     # 增量检测始终启用，旧 false 规范化
     if [[ "$CHECK_UPDATED" == 'false' ]]; then
-        log_warn "CHECK_UPDATED=false 已不再支持：更新检测始终启用，仅上游有更新时才替换本地文件。"
+        log_warn "CHECK_UPDATED=false 不再支持，更新检测始终启用"
         CHECK_UPDATED='true'
     fi
     JSON_SOURCES=("${JSON_SOURCES[@]:-}")
@@ -696,13 +657,12 @@ main() {
     SCRIPT_HUB_URL="${SCRIPT_HUB_URL%/}"
     DOWNLOAD_TIMEOUT="$DEFAULT_TIMEOUT"
 
-    # 下载工具优先 curl
     if command -v curl >/dev/null 2>&1; then
         DOWNLOADER='curl'
     elif command -v wget >/dev/null 2>&1; then
         DOWNLOADER='wget'
     else
-        log_error "系统中既没有 curl 也没有 wget，请先安装其中一个"
+        log_error "未装 curl 和 wget，先装一个"
         return 1
     fi
 
@@ -715,7 +675,6 @@ main() {
     log_info "下载工具：$DOWNLOADER"
     printf '\n' >&2
 
-    # 有效 JSON 源计数
     local entry
     for entry in "${JSON_SOURCES[@]}"; do
         entry_trim="${entry#"${entry%%[![:space:]]*}"}"
@@ -728,7 +687,6 @@ main() {
 
     local custom_subdir
     for entry in "${JSON_SOURCES[@]}"; do
-        # 去首尾空白，参数展开防引号解析失败
         entry="${entry#"${entry%%[![:space:]]*}"}"
         entry="${entry%"${entry##*[![:space:]]}"}"
         [[ -z "$entry" || "$entry" == \#* ]] && continue
@@ -744,11 +702,10 @@ main() {
         custom_subdir="${custom_subdir//[\/\\]/_}"
         json_url="${json_url#"${json_url%%[![:space:]]*}"}"
         json_url="${json_url%"${json_url##*[![:space:]]}"}"
-        [[ -z "$json_url" ]] && { log_warn "JSON 源地址为空，已跳过：$entry"; continue; }
+        [[ -z "$json_url" ]] && { log_warn "JSON 源地址为空，跳过：$entry"; continue; }
 
         source_index=$((source_index + 1))
 
-        # 展示用子目录
         if [[ "$entry" == *"|"* ]]; then
             subdir_display="$custom_subdir"
             [[ -n "$subdir_display" ]] || subdir_display='（平铺到输出根目录）'
@@ -762,7 +719,7 @@ main() {
         printf '[%d/%d]\n' "$source_index" "$source_total" >&2
         emit_label "$COLOR_CYAN" '数  据 源' "$json_url"
         emit_label "$COLOR_CYAN" '子  目 录' "$subdir_display"
-        log_info "正在解析 JSON 源"
+        log_info "解析 JSON 源"
 
         if [[ "$entry" == *"|"* ]]; then
             collect_plugins_from_json "$json_url" "$custom_subdir"
@@ -777,7 +734,6 @@ main() {
         total=$((total + 1))
     done
 
-    # 无插件提示退出
     if (( total == 0 )); then
         printf '\n' >&2
         hreq
@@ -788,7 +744,7 @@ main() {
         printf '跳过插件：0\n' >&2
         printf '失败插件：0\n' >&2
         hr
-        log_success '没有需要转换的插件，任务完成'
+        log_success '无需要转换的插件'
         log_info "输出目录：${OUTPUT_DIR}/"
         hreq
         TASK_SUMMARY="共 0 个插件，无需转换"
@@ -801,12 +757,11 @@ main() {
     hr
     log_info "待转换插件：${total}"
     log_info "并发数量：${CONCURRENCY}"
-    log_info "正在执行增量转换"
+    log_info "增量转换中"
 
     convert_all
 }
 
-# 安装统一退出处理
 trap 'on_script_exit' EXIT
 
 main "$@"

@@ -3,19 +3,18 @@
 # --------------------------------------------------
 # name   : Surge_Module_Download.sh
 # desc   : 从 son.zhiaon.top 的模块 JSON 筛选并批量下载 Surge 模块，支持增量跳过
-# date   : 2026-12-16 19:15:17
+# date   : 2026-12-22 10:38:08
 # author : ChatGPT JK789
-# ver    : 1.2.2
+# ver    : 1.2.3
 # --------------------------------------------------
 
 set -Eeuo pipefail
 
-# 任务状态（与 Loon_Plugin_Convert.sh 保持一致，供统一错误输出使用）。
 TASK_TMP_DIR=''
 
 # 不强制 root，需要时 sudo
 
-readonly SCRIPT_VERSION='1.2.2'
+readonly SCRIPT_VERSION='1.2.3'
 readonly SCRIPT_NAME='Surge 模块下载脚本'
 readonly SCRIPT_DESCRIPTION='从 son.zhiaon.top 的模块 JSON 筛选并批量下载 Surge 模块，支持增量跳过'
 readonly SCRIPT_AUTHOR='ChatGPT JK789'
@@ -27,7 +26,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || {
 readonly SCRIPT_DIR
 
 # 内置默认配置，.env 同名项覆盖，命令行优先级最高
-# 模块索引地址
 readonly DEFAULT_MODULES_JSON_URL='https://son.zhiaon.top/data/modules.json'
 readonly DEFAULT_OUTPUT_DIR="${SCRIPT_DIR}/modules"
 # 并发下载数，建议 4-10
@@ -38,14 +36,10 @@ readonly DEFAULT_CATEGORY=''
 readonly DEFAULT_TAG=''
 readonly DEFAULT_AUTHOR=''
 readonly DEFAULT_MATCH=''
-# 最多处理数，0 不限
 readonly DEFAULT_LIMIT='0'
-# 已有文件也重下替换
 readonly DEFAULT_FORCE='false'
-# 只列出不下载
 readonly DEFAULT_DRY_RUN='false'
 
-# 内置默认值初始化工作变量
 MODULES_JSON_URL="$DEFAULT_MODULES_JSON_URL"
 OUTPUT_DIR="$DEFAULT_OUTPUT_DIR"
 CONCURRENCY="$DEFAULT_CONCURRENCY"
@@ -77,7 +71,7 @@ DOWNLOADER=''
 readonly HR="--------------------------------------------------"
 readonly HR_EQ="=================================================="
 
-# 颜色变量先置空防严格模式报错
+# 先置空，防 set -u 报错
 COLOR_RESET=''
 COLOR_RED=''
 COLOR_GREEN=''
@@ -86,7 +80,6 @@ COLOR_BLUE=''
 COLOR_CYAN=''
 COLOR_GRAY=''
 
-# 按终端与 NO_COLOR 初始化颜色
 setup_colors() {
     if [[ -t 1 && -t 2 && -z "${NO_COLOR+x}" && -n "${TERM:-}" && "$TERM" != 'dumb' ]]; then
         COLOR_RESET=$'\033[0m'
@@ -108,7 +101,7 @@ _display_width() {
     printf '%s' $(( (char_count + byte_count) / 2 ))
 }
 
-# 标签输出，补齐到 6 列
+# 标签补齐到 6 列
 emit_label() {
     local color="$1" label="$2" text="$3"
     local width pad
@@ -121,19 +114,16 @@ emit_label() {
     printf '%s%s%*s%s %s\n' "$color" "$label" "$pad" '' "$COLOR_RESET" "$text" >&2
 }
 
-# 日志写 stderr
 log_info()    { emit_label "$COLOR_BLUE"   '[INFO]' "$*"; }
 log_success() { emit_label "$COLOR_GREEN"  '[ OK ]' "$*"; }
 log_skip()    { emit_label "$COLOR_GRAY"   '[SKIP]' "$*"; }
 log_warn()    { emit_label "$COLOR_YELLOW" '[WARN]' "$*"; }
 log_fail()    { emit_label "$COLOR_RED"    '[FAIL]' "$*"; }
 
-# 程序错误记 [FAIL]
 log_error() {
     emit_label "$COLOR_RED" '[FAIL]' "$*"
 }
 
-# 将秒数格式化为易读耗时文本，与 Loon_Plugin_Convert.sh 保持一致。
 format_duration() {
     local total_seconds="${1:-0}"
     local minutes=$((total_seconds / 60))
@@ -146,11 +136,9 @@ format_duration() {
     fi
 }
 
-# 分隔符
 hr()  { printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}" >&2; }
 hreq() { printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}" >&2; }
 
-# 启动横幅
 print_script_header() {
     hreq
     emit_label "$COLOR_CYAN" '名  称' "$SCRIPT_NAME v$SCRIPT_VERSION"
@@ -164,29 +152,29 @@ show_help() {
     cat <<EOF
 用法: bash $0 [选项]
 
-从 son.zhiaon.top 的 /data/modules.json 筛选模块，并下载对应的 .sgmodule 文件。
-本地已存在且内容一致的文件默认跳过，不刷新 mtime。
+从 son.zhiaon.top 的 modules.json 筛选并下载 .sgmodule。
+本地已有且内容一致的默认跳过，不刷新 mtime。
 
 选项:
-  --source URL        指定 modules.json 地址（默认: $DEFAULT_MODULES_JSON_URL）
-  --output DIR        指定输出目录（默认: $DEFAULT_OUTPUT_DIR）
-  --category LIST     仅下载指定分类，逗号分隔，可填 slug 或中文分类名
-  --tag TAG           仅下载含指定标签的模块
+  --source URL        modules.json 地址（默认: $DEFAULT_MODULES_JSON_URL）
+  --output DIR        输出目录（默认: $DEFAULT_OUTPUT_DIR）
+  --category LIST     分类，逗号分隔，slug 或中文名
+  --tag TAG           含此标签的模块
   --author NAME       作者名包含匹配（不区分大小写）
-  --match TEXT        在名称/slug/描述/作者中模糊匹配
-  --limit N           最多处理 N 个模块，0 表示不限
-  --jobs N            并发下载数（默认: $DEFAULT_CONCURRENCY，设为 1 为串行）
+  --match TEXT        名称/slug/描述/作者模糊匹配
+  --limit N           最多处理 N 个，0 不限
+  --jobs N            并发数（默认: $DEFAULT_CONCURRENCY，1 为串行）
   --concurrency N     同 --jobs
-  --timeout SEC       单个下载超时秒数（默认: $DEFAULT_DOWNLOAD_TIMEOUT）
-  --force             本地已有文件也重新下载并替换
+  --timeout SEC       单个下载超时（秒，默认: $DEFAULT_DOWNLOAD_TIMEOUT）
+  --force             已有文件也重下替换
   --no-force          关闭 .env 中的 FORCE
-  --dry-run           只列出筛选结果，不下载
+  --dry-run           只列结果，不下载
   --no-dry-run        关闭 .env 中的 DRY_RUN
-  --version           显示版本号
-  --help              显示本帮助
+  --version           版本号
+  --help              帮助
 
 配置文件:
-  同目录 .env 可设置（命令行参数优先，未设置时使用内置默认值）:
+  同目录 .env 可设置，命令行优先:
     MODULES_JSON_URL / OUTPUT_DIR / CONCURRENCY / DOWNLOAD_TIMEOUT
     CATEGORY / TAG / AUTHOR / MATCH / LIMIT / FORCE / DRY_RUN
 
@@ -202,7 +190,7 @@ load_config() {
     local env_file="$1"
 
     if [[ ! -f "$env_file" ]]; then
-        log_info "未检测到 .env，使用脚本内置默认配置"
+        log_info "无 .env，用内置默认配置"
         return 0
     fi
 
@@ -210,7 +198,6 @@ load_config() {
     source "$env_file"
 }
 
-# 应用命令行覆盖值
 apply_cli_overrides() {
     if (( CLI_SOURCE_SET == 1 )); then MODULES_JSON_URL="$CLI_SOURCE_VALUE"; fi
     if (( CLI_OUTPUT_SET == 1 )); then OUTPUT_DIR="$CLI_OUTPUT_VALUE"; fi
@@ -225,7 +212,7 @@ apply_cli_overrides() {
     if (( CLI_DRY_RUN_SET == 1 )); then DRY_RUN="$CLI_DRY_RUN_VALUE"; fi
 }
 
-# 探测可用 Python 3（须实际运行确认）
+# 找能跑的 Python 3
 detect_python() {
     local candidate
 
@@ -239,7 +226,6 @@ detect_python() {
     return 1
 }
 
-# 检测依赖
 check_dependencies() {
     local missing=''
 
@@ -262,7 +248,6 @@ check_dependencies() {
     return 0
 }
 
-# 下载 URL 到文件
 download_to_file() {
     local url="$1"
     local output_file="$2"
@@ -274,7 +259,7 @@ download_to_file() {
     fi
 }
 
-# 校验下载产物：非空且无错误页特征
+# 非空且不像错误页才算有效
 is_valid_module() {
     local file_path="$1"
 
@@ -285,14 +270,12 @@ is_valid_module() {
     return 0
 }
 
-# 记录任务状态供汇总
 record_status() {
     local status="$1"
     [[ -n "${RESULT_FILE:-}" ]] || return 0
     printf '%s\n' "$status" >> "$RESULT_FILE"
 }
 
-# 单个模块下载任务
 worker() {
     local line="$1"
     local filename _slug version _updated_at url name
@@ -354,7 +337,7 @@ worker() {
     return 0
 }
 
-# 解析 modules.json 输出 TSV
+# 筛选 modules.json，输出 TSV
 filter_modules() {
     local source_file="$1"
     local list_file="$2"
@@ -440,7 +423,7 @@ for row in rows:
 PY
 }
 
-# 清理临时目录（只删本脚本创建的）
+# 只删本脚本建的临时目录
 cleanup_tmp_dir() {
     if [[ -n "${TASK_TMP_DIR:-}" ]]; then
         rm -f -- "${TASK_TMP_DIR}/modules.json" "${TASK_TMP_DIR}/list.tsv" "${TASK_TMP_DIR}/result.log"
@@ -449,7 +432,7 @@ cleanup_tmp_dir() {
     fi
 }
 
-# 退出清理并保留退出码
+# 清理后保留原退出码
 on_script_exit() {
     local rc=$?
     trap - EXIT
@@ -461,12 +444,11 @@ main() {
     local env_file total force_note=''
     local new_count=0 changed_count=0 same_count=0 fail_count=0
 
-    # 计时起点
     SECONDS=0
 
     setup_colors
 
-    # --worker 内部模式，加载配置前执行
+    # 先解析参数，--worker 在加载配置前执行
     while (( $# > 0 )); do
         case "$1" in
             --source)
@@ -538,7 +520,7 @@ main() {
         return 1
     fi
     if [[ -z "$OUTPUT_DIR" ]]; then
-        log_error "OUTPUT_DIR 未配置：请在 .env 中设置，或使用 --output 指定。"
+        log_error "OUTPUT_DIR 未配置，在 .env 设置或用 --output 指定"
         return 1
     fi
     if [[ -e "$OUTPUT_DIR" && ! -d "$OUTPUT_DIR" ]]; then
@@ -573,12 +555,11 @@ main() {
     # 低版本 Bash 降级串行
     if (( CONCURRENCY > 1 )); then
         if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3) )); then
-            log_warn "当前 Bash 版本不支持并发等待，已降级为串行"
+            log_warn "Bash 版本太低不支持并发，改串行"
             CONCURRENCY=1
         fi
     fi
 
-    # 固定用 /tmp
     TASK_TMP_DIR="$(mktemp -d "/tmp/fetch_modules.XXXXXX")" || {
         log_error '无法创建临时目录'
         return 1
@@ -621,16 +602,16 @@ main() {
     if (( LIMIT > 0 )); then log_info "数量上限：${LIMIT}"; fi
 
     if (( total == 0 )); then
-        log_warn '没有符合条件的模块，未下载任何文件'
+        log_warn '没有符合条件的模块'
         return 0
     fi
 
     if [[ "$DRY_RUN" == 'true' ]]; then
-        log_info '试运行模式，以下为前 20 条结果：'
+        log_info '试运行，前 20 条：'
         head -20 "$list_file" | while IFS=$'\t' read -r filename _slug version _updated_at url name; do
             printf '  %-42s %-14s %s\n' "$filename.sgmodule" "$version" "$name" >&2
         done
-        log_info "试运行结束，共 ${total} 条；未下载任何文件"
+        log_info "试运行结束，共 ${total} 条，未下载"
         return 0
     fi
 
@@ -675,7 +656,7 @@ main() {
     same_count=${same_count:-0}; fail_count=${fail_count:-0}
 
     hr
-    log_info "执行结果汇总：总计 ${total} / 新增 ${new_count} / 更新 ${changed_count} / 未变 ${same_count} / 失败 ${fail_count}"
+    log_info "汇总：总计 ${total} / 新增 ${new_count} / 更新 ${changed_count} / 未变 ${same_count} / 失败 ${fail_count}"
     log_info "耗时：$(format_duration "$SECONDS")"
     log_info "输出目录：${OUTPUT_DIR}/"
     hreq

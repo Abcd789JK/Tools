@@ -3,9 +3,9 @@
 # --------------------------------------------------
 # name   : GitHub_Repo_Sync_Win.sh
 # desc   : Windows 版 GitHub 仓库双向同步脚本，拉取远程更新并提交推送本地变更
-# date   : 2026-12-16 19:15:17
+# date   : 2026-12-22 10:38:08
 # author : ChatGPT JK789
-# ver    : 0.9.2
+# ver    : 0.9.3
 # --------------------------------------------------
 
 # 解释器守卫，须在 set -u 之前
@@ -16,7 +16,6 @@ fi
 
 set -Eeuo pipefail
 
-# 要求 Bash 4.0+
 if (( BASH_VERSINFO[0] < 4 )); then
     printf '[ERROR] 需要 Bash 4.0 及以上版本，当前版本：%s\n' "$BASH_VERSION" >&2
     exit 1
@@ -27,18 +26,16 @@ case "$(uname -s)" in
     *)                    IS_WIN=0 ;;
 esac
 
-# 仅 Windows Git Bash，Linux 用 GitHub_Repo_Sync.sh
 if (( IS_WIN == 0 )); then
-    printf '[ERROR] 本脚本仅支持 Windows Git Bash 环境，原生 Linux 请使用 GitHub_Repo_Sync.sh。\n' >&2
+    printf '[ERROR] 仅支持 Windows Git Bash，Linux 请用 GitHub_Repo_Sync.sh。\n' >&2
     exit 1
 fi
 
-readonly SCRIPT_VERSION="0.9.2"
+readonly SCRIPT_VERSION="0.9.3"
 
 # 收紧默认文件权限，护 .env 凭据
 umask 077
 
-# 全局常量与默认配置
 
 readonly SCRIPT_NAME="GitHub 仓库双向同步管理脚本"
 readonly SCRIPT_AUTHOR="ChatGPT JK789"
@@ -61,7 +58,6 @@ readonly SCRIPT_DIR
 
 readonly DEFAULT_ENV_FILE="${SCRIPT_DIR}/.env"
 
-# 颜色与日志
 
 COLOR_RESET=''
 COLOR_RED=''
@@ -131,7 +127,6 @@ log_debug() {
     fi
 }
 
-# 单线分隔线
 hr() {
     printf '%s\n' "${COLOR_BLUE}${HR}${COLOR_RESET}" >&2
 }
@@ -140,7 +135,6 @@ hreq() {
     printf '%s\n' "${COLOR_BLUE}${HR_EQ}${COLOR_RESET}" >&2
 }
 
-# 标签值行
 kv() {
     local label="${1:?kv 缺少标签参数}"
     local value="${2-}"
@@ -148,7 +142,6 @@ kv() {
     emit_label "$COLOR_CYAN" "$label" "$value"
 }
 
-# 启动横幅
 print_script_header() {
     hreq
     kv '名  称' "$SCRIPT_NAME v$SCRIPT_VERSION"
@@ -158,9 +151,7 @@ print_script_header() {
     hreq
 }
 
-# 依赖检查与帮助
 
-# 检查命令是否已安装
 check_dependencies() {
     local dependency_name
 
@@ -177,90 +168,82 @@ show_help() {
 用法：bash ${0} [选项]
 
 选项：
-  -h, --help       显示此帮助信息并退出
-      --version    显示脚本版本并退出
-      --menu       兼容参数，等价于无参数运行（不显示菜单、不等待输入）
+  -h, --help       显示帮助
+      --version    显示版本
+      --menu       兼容旧参数，等价于无参数（无菜单、不等输入）
 
 说明：
-  无参数运行时按配置批量同步全部仓库：本地目录缺失时按目标分支自动克隆，
-  已存在仓库则拉取远程更新，检测到本地变更后自动提交，再经统一推送保护
-  推送到配置的目标分支，同时更新文件头日期。
-  不弹出菜单、不等待输入，可供定时任务调用；在 Windows Git Bash 环境运行。
+  无参数按配置同步全部仓库：本地缺失按目标分支克隆；已有仓库拉取更新，
+  提交本地变更，经推送保护推到目标分支，并更新已改文件的文件头日期。
+  无菜单、不等输入，可定时调用；仅 Windows Git Bash。
 
-配置（同目录 .env 中的 ACCOUNTS，每行一个仓库）：
+配置（同目录 .env 的 ACCOUNTS，每行一个仓库）：
   别名,远程地址,本地目录[,<目标分支>]
 
-  第 4 段可直接写 main/beta/work 等分支名，也兼容 push_branch=<分支名>；
-  旧三字段配置继续有效（目标分支默认 main）。
-  可用 shell 条件语句按 OSTYPE 区分 Linux / Windows 配置；
-  仓库数量不限，别名与地址允许重复；字段格式错误时整条安全跳过。
+  第 4 段直接写 main/beta/work 等分支名，也兼容 push_branch=<分支名>；
+  不写默认 main，旧三字段配置继续有效。
+  可按 OSTYPE 用 shell 条件区分 Linux / Windows 配置；
+  仓库数量不限，别名和地址可重复；字段格式错误整条跳过。
 
 默认值：
-  目标推送分支 = push_branch 指定值，未配置时为 main。
-  AUTO_PUSH 未配置或不为 0 时执行推送；设为 0 时只提交不推送。
+  目标分支未配置时为 main。
+  AUTO_PUSH 未配置或不为 0 时推送；设为 0 只提交不推送。
 
-推送保护（所有仓库统一执行）：
-  目标分支支持 main、beta、work 等；远程目标分支不存在或当前分支不符时，
-  禁止推送并明确报错；不切换分支、不创建远程分支、不改写历史。
-  同时检查工作区、index.lock、未完成操作与远程分支关系；只允许
-  git push origin <目标分支>，推送后复核 HEAD 一致。
-  已有仓库的拉取仍按远程默认分支进行，工作区不干净或远程领先/分叉均停止；
-  新克隆仓库直接按目标分支检出，不额外拉取默认分支。
+推送保护（每个仓库都查）：
+  远程目标分支不存在或当前分支不符，禁止推送；不切分支、不建远程分支、不改历史。
+  还查工作区、index.lock、未完成操作和与远程的领先/落后关系；
+  只做 git push origin <目标分支>，推完复核 HEAD 一致。
+  拉取按远程默认分支，工作区不干净或远程领先/分叉就停；
+  新克隆直接检出目标分支，不再按默认分支拉取。
 EOF
 }
 
-# 业务函数
 
-# 加载 .env 文件
 load_env_file() {
     local env_file="${1:?缺少环境变量文件路径}"
 
     if [[ ! -f "$env_file" ]]; then
-        log_error "环境变量文件不存在：$env_file"
+        log_error ".env 不存在：$env_file"
         return 1
     fi
 
-    # .env 文件级校验：拒符号链接，查属主与可写权限
+    # .env 含凭据：拒符号链接，查属主和可写权限
     if [[ -L "$env_file" ]]; then
-        log_error "环境变量文件是符号链接，拒绝加载：$env_file"
+        log_error ".env 是符号链接，拒绝加载：$env_file"
         return 1
     fi
 
     if [[ ! -O "$env_file" ]]; then
-        log_error "环境变量文件不属于当前用户，拒绝加载：$env_file"
+        log_error ".env 不属于当前用户，拒绝加载：$env_file"
         return 1
     fi
 
-    # group/other 可写则拒绝加载
     if [[ -n "$(find "$env_file" -maxdepth 0 -type f \( -perm -g=w -o -perm -o=w \) -print 2>/dev/null)" ]]; then
-        log_error "环境变量文件 group/other 可写，拒绝加载：$env_file"
+        log_error ".env group/other 可写，拒绝加载：$env_file"
         return 1
     fi
 
     # 内存中规范化 CRLF，不改原文件
     local env_content
     if ! env_content="$(<"$env_file")"; then
-        log_error "读取环境变量文件失败：$env_file"
+        log_error "读取 .env 失败：$env_file"
         return 1
     fi
     env_content="${env_content//$'\r'/}"
 
     # shellcheck disable=SC1091
     source /dev/stdin <<< "$env_content"
-    log_debug "已加载环境变量文件：$env_file"
+    log_debug "已加载 .env：$env_file"
 }
 
-# 解析默认分支
 resolve_default_branch() {
     local repo_dir="${1:?缺少仓库目录}"
     local branch candidate
 
-    # 读 origin/HEAD，取分支名
     local head_ref
     head_ref="$(git -C "$repo_dir" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || printf '')"
     branch="${head_ref##*/}"
 
-    # 探测远端 main/master
     if [[ -z "$branch" ]]; then
         for candidate in main master; do
             if git -C "$repo_dir" rev-parse --verify --quiet "origin/$candidate" >/dev/null 2>&1; then
@@ -270,12 +253,10 @@ resolve_default_branch() {
         done
     fi
 
-    # 回退 main
     [[ -z "$branch" ]] && branch="main"
     printf '%s' "$branch"
 }
 
-# 更新已修改文件头的日期字段
 update_header_date() {
     local repo_dir="${1:?缺少仓库目录}"
     local now
@@ -283,7 +264,6 @@ update_header_date() {
     local file abs_file
 
     now=$(date +'%Y-%m-%d %H:%M:%S')
-    # 相对路径转绝对路径
     if ! repo_root="$(git -C "$repo_dir" rev-parse --show-toplevel)"; then
         log_error "获取仓库根目录失败：$repo_dir"
         return 1
@@ -308,13 +288,12 @@ update_header_date() {
                     -e "s|^(# *更新时间[[:space:]]*:[[:space:]]*).*$|\1$now|" \
                     "$abs_file"
             fi
-            log_debug "已更新文件日期与更新时间：$abs_file"
+            log_debug "已更新文件头日期：$abs_file"
         fi
-    # 对比 HEAD，删除文件跳过
+    # 只看与 HEAD 的差异，删掉的文件不在内
     done < <(git -C "$repo_dir" diff --name-only --no-renames --diff-filter=ACMR HEAD -z)
 }
 
-# 判断敏感文件路径
 is_sensitive_path() {
     local path="${1:?缺少待检查路径}"
     local base="${path##*/}"
@@ -328,7 +307,7 @@ is_sensitive_path() {
     return 1
 }
 
-# 解析目标推送分支，非法返回 1
+# 解析目标分支，非法返回 1
 parse_push_branch() {
     local raw="${1-}"
     local branch
@@ -345,14 +324,12 @@ parse_push_branch() {
     branch="${branch#"${branch%%[![:space:]]*}"}"
     branch="${branch%"${branch##*[![:space:]]}"}"
     [[ -n "$branch" ]] || return 1
-    # 分支名合法性校验
     if [[ "$branch" == -* || "$branch" == *..* ]] || [[ ! "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
         return 1
     fi
     printf '%s' "$branch"
 }
 
-# 统一推送保护检查
 safe_push() {
     local repo_alias="${1:?缺少仓库别名}"
     local project_dir="${2:?缺少仓库目录}"
@@ -365,67 +342,62 @@ safe_push() {
         return 0
     fi
 
-    # 仓库路径与 Git 有效性
     if ! git -C "$project_dir" rev-parse --git-dir >/dev/null 2>&1; then
-        log_error "推送保护：仓库路径无效，已停止：$repo_alias"
+        log_error "推送保护：仓库路径无效：$repo_alias"
         return 1
     fi
 
-    # 远程地址须存在，不改写
+    # origin 须已存在，这里不改写
     if ! origin_url="$(git -C "$project_dir" remote get-url origin 2>/dev/null)" || [[ -z "$origin_url" ]]; then
-        log_error "推送保护：origin 远程地址缺失，已停止：$repo_alias"
+        log_error "推送保护：origin 地址缺失：$repo_alias"
         return 1
     fi
 
-    # 当前分支须等于正式分支，不自动切换
+    # 当前分支不对就拦，不自动切换
     if ! current="$(git -C "$project_dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || [[ "$current" != "$push_branch" ]]; then
         log_error "推送保护：当前分支为 '${current:-detached}'，目标分支为 '${push_branch}'，禁止推送：$repo_alias"
         return 1
     fi
 
-    # 工作区须干净
     if ! dirty="$(git -C "$project_dir" status --porcelain --untracked-files=all 2>/dev/null)"; then
-        log_error "推送保护：读取工作区状态失败，已停止：$repo_alias"
+        log_error "推送保护：读取工作区状态失败：$repo_alias"
         return 1
     fi
     if [[ -n "$dirty" ]]; then
-        log_error "推送保护：工作区/暂存区/未跟踪文件不干净，已停止：$repo_alias"
+        log_error "推送保护：工作区不干净：$repo_alias"
         return 1
     fi
 
-    # 无锁文件与未完成操作
     if ! git_dir="$(git -C "$project_dir" rev-parse --git-dir 2>/dev/null)"; then
-        log_error "推送保护：读取 Git 目录失败，已停止：$repo_alias"
+        log_error "推送保护：读取 Git 目录失败：$repo_alias"
         return 1
     fi
     if [[ "$git_dir" != /* ]]; then
         git_dir="${project_dir}/${git_dir}"
     fi
     if [[ -e "${git_dir}/index.lock" ]]; then
-        log_error "推送保护：检测到 index.lock，已停止：$repo_alias"
+        log_error "推送保护：有 index.lock：$repo_alias"
         return 1
     fi
     for state_name in "${state_names[@]}"; do
         if [[ -e "${git_dir}/${state_name}" ]]; then
-            log_error "推送保护：存在未完成的 Git 操作（${state_name}），已停止：$repo_alias"
+            log_error "推送保护：有未完成的 Git 操作（${state_name}）：$repo_alias"
             return 1
         fi
     done
 
-    # 拉取远程状态
     log_debug "推送保护：正在获取远程状态"
     if ! git -C "$project_dir" fetch origin; then
-        log_error "推送保护：fetch 失败，已停止：$repo_alias"
+        log_error "推送保护：fetch 失败：$repo_alias"
         return 1
     fi
 
-    # 本地与远程分支关系
     if ! git -C "$project_dir" rev-parse --verify --quiet "refs/remotes/origin/${push_branch}" >/dev/null 2>&1; then
         log_error "推送保护：远程分支 origin/${push_branch} 不存在，禁止推送（不自动创建）：$repo_alias"
         return 1
     fi
     if ! counts="$(git -C "$project_dir" rev-list --left-right --count "origin/${push_branch}...HEAD" 2>/dev/null)"; then
-        log_error "推送保护：比较本地与远程提交失败，已停止：$repo_alias"
+        log_error "推送保护：比较本地与远程提交失败：$repo_alias"
         return 1
     fi
     behind=0
@@ -437,21 +409,20 @@ safe_push() {
     fi
     if (( behind > 0 )); then
         if (( ahead > 0 )); then
-            log_error "推送保护：本地与 origin/${push_branch} 已分叉（领先 ${ahead}、落后 ${behind}），已停止：$repo_alias"
+            log_error "推送保护：与 origin/${push_branch} 已分叉（领先 ${ahead}、落后 ${behind}）：$repo_alias"
         else
-            log_error "推送保护：远程 origin/${push_branch} 领先本地 ${behind} 个提交，已停止：$repo_alias"
+            log_error "推送保护：origin/${push_branch} 领先本地 ${behind} 个提交：$repo_alias"
         fi
         return 1
     fi
 
-    # 只普通推送，禁 force/all/mirror/tags
+    # 只普通推送，不用 force/all/mirror/tags
     log_debug "推送保护：本地领先 ${ahead} 个提交，正在推送 origin/${push_branch}"
     if ! git -C "$project_dir" push origin "$push_branch"; then
-        log_error "推送保护：推送失败，已停止：$repo_alias"
+        log_error "推送保护：推送失败：$repo_alias"
         return 1
     fi
 
-    # 推送后验证 HEAD 一致
     if ! git -C "$project_dir" fetch origin >/dev/null 2>&1; then
         log_error "推送保护：推送后获取远程状态失败：$repo_alias"
         return 1
@@ -466,7 +437,7 @@ safe_push() {
     return 0
 }
 
-# 暂存提交本地变更，推送走 safe_push
+# 提交本地变更，推送另走 safe_push
 commit_local_changes() {
     local repo_alias="${1:?缺少仓库别名}"
     local project_dir="${2:?缺少仓库目录}"
@@ -503,7 +474,6 @@ commit_local_changes() {
         return 0
     fi
 
-    # 敏感文件命中即中止
     local candidate
     for candidate in "${changed_paths[@]}"; do
         if is_sensitive_path "$candidate"; then
@@ -515,7 +485,6 @@ commit_local_changes() {
     log_debug "检测到本地变更，正在提交"
     update_header_date "$project_dir"
 
-    # 提交前输出变更清单
     log_debug "变更清单：${changed_paths[*]}"
 
     # 按明确路径暂存，禁 git add -A
@@ -524,7 +493,7 @@ commit_local_changes() {
         return 1
     fi
 
-    # 复核暂存区，夹带敏感文件撤销中止
+    # 复核暂存区，夹带敏感文件就撤销中止
     local staged_out staged_path
     if ! staged_out="$(git -C "$project_dir" diff --cached --name-only)"; then
         log_error "读取暂存区失败：$repo_alias"
@@ -552,7 +521,6 @@ commit_local_changes() {
     printf '%s' '已提交本地变更'
 }
 
-# 从远程地址提取仓库名
 repo_name_from_url() {
     local url="${1-}"
     local name="${url##*/}"
@@ -563,7 +531,6 @@ repo_name_from_url() {
     printf '%s' "$name"
 }
 
-# 处理单个仓库同步
 process_repo() {
     local repo_alias="${1:?缺少仓库别名}"
     local repo_url="${2:?缺少仓库 URL}"
@@ -581,20 +548,19 @@ process_repo() {
     printf '[%d/%d]\n' "$index" "$total" >&2
     kv "$LABEL_REPO" "${repo_alias} / ${repo_name}"
     kv "$LABEL_BRANCH" "$push_branch"
-    log_info "开始处理仓库"
+    log_info "开始处理"
 
     REPO_RESULT='success'
     local just_cloned=0
 
-    # 本地不存在先克隆，-b 指定目标分支
+    # 本地不存在就按目标分支克隆
     if [[ ! -d "$project_dir/.git" ]]; then
-        # 非空非仓库目录先诊断，不覆盖
         if [[ -d "$project_dir" ]] && [[ -n "$(ls -A "$project_dir" 2>/dev/null)" ]]; then
-            log_error "本地目录已存在且非空但不是 Git 仓库，拒绝克隆：$project_dir"
+            log_error "本地目录非空且不是 Git 仓库，拒绝克隆：$project_dir"
             REPO_RESULT='failed'
             return 1
         fi
-        log_info "本地仓库不存在，正在克隆（目标分支 ${push_branch}）"
+        log_info "本地不存在，克隆中（分支 ${push_branch}）"
         if ! git clone -b "$push_branch" "$repo_url" "$project_dir"; then
             log_error "仓库克隆失败：$repo_url（目标分支 ${push_branch}）"
             REPO_RESULT='failed'
@@ -606,28 +572,28 @@ process_repo() {
         log_debug "本地仓库已存在：$project_dir"
     fi
 
-    # 分支保护：写操作前核对当前分支，不符跳过
+    # 写操作前先核对分支，不符跳过
     local checked_branch
     if ! checked_branch="$(git -C "$project_dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || [[ -z "$checked_branch" ]]; then
         log_warn "Detached HEAD 或无法读取分支，与目标分支 ${push_branch} 不一致"
-        log_skip "已跳过该仓库，未执行推送"
+        log_skip "已跳过，未推送"
         REPO_RESULT='skipped'
         return 0
     fi
     if [[ "$checked_branch" != "$push_branch" ]]; then
         log_warn "当前分支 ${checked_branch} 与目标分支 ${push_branch} 不一致"
-        log_skip "已跳过该仓库，未执行推送"
+        log_skip "已跳过，未推送"
         REPO_RESULT='skipped'
         return 0
     fi
-    log_debug "目标分支保护通过：当前检出 ${push_branch}：$project_dir"
+    log_debug "分支核对通过：${push_branch}：$project_dir"
 
     if ! grep -q '^origin$' < <(git -C "$project_dir" remote); then
         git -C "$project_dir" remote add origin "$repo_url"
-        log_debug "已添加远程仓库 origin：$repo_url"
+        log_debug "已添加 origin：$repo_url"
     else
         git -C "$project_dir" remote set-url origin "$repo_url"
-        log_debug "已更新远程仓库 origin 地址：$repo_url"
+        log_debug "已更新 origin 地址：$repo_url"
     fi
 
     # 仓库级 Bot 身份，不动全局
@@ -635,15 +601,14 @@ process_repo() {
     git -C "$project_dir" config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
     git -C "$project_dir" config --local core.autocrlf input
 
-    log_info "正在获取远程更新"
+    log_info "获取远程更新"
     if ! git -C "$project_dir" fetch origin; then
         log_error "获取远程更新失败：$repo_alias"
         REPO_RESULT='failed'
         return 1
     fi
 
-    log_info "正在检查本地变更"
-    # 解析默认分支供拉取
+    log_info "检查本地变更"
     local default_branch
     default_branch="$(resolve_default_branch "$project_dir")"
     local local_commit remote_commit
@@ -651,7 +616,7 @@ process_repo() {
     remote_commit=$(git -C "$project_dir" rev-parse "origin/$default_branch" 2>/dev/null || printf '')
     # 新克隆跳过拉取，防串分支历史
     if (( just_cloned == 1 )); then
-        log_debug "新克隆仓库，跳过按默认分支拉取：$default_branch"
+        log_debug "新克隆，跳过默认分支拉取：$default_branch"
     elif [[ -n "$remote_commit" && "$local_commit" != "$remote_commit" ]]; then
         log_debug "检测到远程更新，正在拉取"
         if ! git -C "$project_dir" pull --rebase --autostash origin "$default_branch"; then
@@ -670,11 +635,10 @@ process_repo() {
     fi
     log_debug "本地变更处理结果：$local_change_status"
 
-    log_info "正在检查推送条件"
-    # 一律走推送保护
+    log_info "检查推送条件"
     if ! git -C "$project_dir" rev-parse --verify --quiet "refs/remotes/origin/${push_branch}" >/dev/null 2>&1; then
         log_warn "远程分支 origin/${push_branch} 不存在"
-        log_skip "已跳过该仓库，未执行推送"
+        log_skip "已跳过，未推送"
         REPO_RESULT='skipped'
         return 0
     fi
@@ -684,13 +648,12 @@ process_repo() {
     fi
 
     case "$local_change_status" in
-        '无本地变更') log_success "本地与远程保持一致" ;;
+        '无本地变更') log_success "本地与远程一致" ;;
         *)            log_success "本地变更已提交并推送" ;;
     esac
     return 0
 }
 
-# 主入口
 
 main() {
     setup_colors
@@ -706,7 +669,6 @@ main() {
                 return 0
                 ;;
             --menu)
-                # 兼容旧参数，消耗后走批量同步
                 shift
                 ;;
             *)
@@ -726,7 +688,7 @@ main() {
     load_env_file "$DEFAULT_ENV_FILE"
 
     if [[ -z "${ACCOUNTS:-}" ]]; then
-        log_error "ACCOUNTS 变量未定义，请在环境变量文件中配置"
+        log_error "ACCOUNTS 未定义，请在 .env 中配置"
         exit 1
     fi
 
@@ -735,7 +697,6 @@ main() {
     STAT_SKIPPED=0
     STAT_FAILED=0
 
-    # 配置行入数组得总数
     local -a account_lines=()
     local config_line
     while IFS= read -r config_line || [[ -n "$config_line" ]]; do
@@ -744,7 +705,6 @@ main() {
     done <<< "$ACCOUNTS"
     STAT_TOTAL=${#account_lines[@]}
 
-    # 遍历处理每个仓库
     local repo_alias repo_url project_dir push_field push_branch
     local index=0
     local REPO_RESULT='success'
@@ -752,13 +712,11 @@ main() {
         IFS=',' read -r repo_alias repo_url project_dir push_field <<< "$config_line"
         index=$(( index + 1 ))
 
-        # 必填字段校验，缺失跳过
         if [[ -z "$repo_url" || -z "$project_dir" ]]; then
-            log_warn "账号行字段不完整，已跳过：$repo_alias"
+            log_warn "配置行字段不完整，已跳过：$repo_alias"
             STAT_SKIPPED=$(( STAT_SKIPPED + 1 ))
             continue
         fi
-        # 解析目标分支，失败跳过该仓库
         if ! push_branch="$(parse_push_branch "${push_field-}")"; then
             log_error "目标分支配置无效（应为合法分支名），已跳过：$repo_alias"
             STAT_SKIPPED=$(( STAT_SKIPPED + 1 ))
@@ -774,22 +732,21 @@ main() {
         esac
     done
 
-    # 结果汇总
     printf '\n' >&2
     hreq
-    printf '执行结果汇总\n' >&2
+    printf '结果汇总\n' >&2
     hr
     printf '仓库总数：%d\n' "$STAT_TOTAL" >&2
-    printf '成功处理：%d\n' "$STAT_SUCCESS" >&2
-    printf '安全跳过：%d\n' "$STAT_SKIPPED" >&2
-    printf '执行失败：%d\n' "$STAT_FAILED" >&2
+    printf '成功：%d\n' "$STAT_SUCCESS" >&2
+    printf '跳过：%d\n' "$STAT_SKIPPED" >&2
+    printf '失败：%d\n' "$STAT_FAILED" >&2
     hreq
     if (( STAT_FAILED > 0 )); then
-        log_error "全部任务执行结束，存在失败项目"
+        log_error "执行结束，有失败"
     elif (( STAT_SKIPPED > 0 )); then
-        log_warn "全部任务执行结束，存在跳过项目"
+        log_warn "执行结束，有跳过"
     else
-        log_success "全部任务执行完成"
+        log_success "全部完成"
     fi
     hreq
 
