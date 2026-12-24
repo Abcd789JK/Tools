@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-17 15:47:25
+# date   : 2026-12-24 21:25:14
 # author : ChatGPT JK789
-# ver    : 0.1.20
+# ver    : 0.1.21
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -74,12 +74,8 @@ jobs:
           conf=".github/ruleset-sources.conf"
           manifest="${RUNNER_TEMP}/ruleset-manifest.tsv"
           critical="${RUNNER_TEMP}/ruleset-critical.txt"
-          copy_map="${RUNNER_TEMP}/surge-copy-targets.txt"
-          merges="${RUNNER_TEMP}/ruleset-merges.tsv"
           : > "$manifest"
           : > "$critical"
-          : > "$copy_map"
-          : > "$merges"
 
           fail() {
               echo "::error::${conf} 第 $1 行：$2"
@@ -93,11 +89,9 @@ jobs:
               printf '%s' "$s"
           }
 
-          declare -A seen=() copy_seen=() merge_seen=()
+          declare -A seen=()
           downloads=0
           criticals=0
-          copies=0
-          merge_groups=0
           line_no=0
           while IFS= read -r raw || [[ -n "$raw" ]]; do
               line_no=$((line_no + 1))
@@ -109,25 +103,15 @@ jobs:
               f2="$(trim "${f2:-}")"
               f3="$(trim "${f3:-}")"
 
-              if [[ "$f1" == "merge" ]]; then
-                  output="$f2"
-                  inputs="$f3"
-                  [[ "$output" == Ruleset/*.list && "$output" != *".."* ]] \
-                      || fail "$line_no" "合并输出必须是 Ruleset/ 下的 .list：${output}"
-                  [[ -n "$inputs" ]] || fail "$line_no" "合并输入为空：${output}"
-                  [[ -z "${merge_seen[$output]:-}" ]] || fail "$line_no" "合并输出重复：${output}"
-                  merge_seen["$output"]=1
-                  printf '%s\t%s\n' "$output" "$inputs" >> "$merges"
-                  merge_groups=$((merge_groups + 1))
-                  continue
-              fi
+              [[ "$f1" != "merge" ]] \
+                  || fail "$line_no" "不支持 merge 合并行，只支持 Ruleset/mihomo/ 下的 .mrs 下载行"
 
               dest="$f1"
               url="$f2"
               flags="$f3"
-              [[ "$dest" == Ruleset/* && "$dest" != *".."* && "$dest" != *[[:space:]]* \
-                  && ( "$dest" == *.list || "$dest" == *.mrs ) ]] \
-                  || fail "$line_no" "目标路径必须是 Ruleset/ 下的 .list 或 .mrs：${dest}"
+              [[ "$dest" == Ruleset/mihomo/*.mrs && "$dest" != */.mrs \
+                  && "$dest" != *".."* && "$dest" != *[[:space:]]* ]] \
+                  || fail "$line_no" "目标路径只支持 Ruleset/mihomo/ 下的 .mrs，不支持 .list 或其他目录：${dest}"
               [[ "$url" == https://* && "$url" != *[[:space:]]* ]] \
                   || fail "$line_no" "URL 必须是 https 地址：${url}"
               [[ -z "${seen[$dest]:-}" ]] || fail "$line_no" "目标路径重复：${dest}"
@@ -142,15 +126,8 @@ jobs:
                               echo "$dest" >> "$critical"
                               criticals=$((criticals + 1))
                               ;;
-                          copy=Media|copy=Other)
-                              [[ "$dest" == Ruleset/Surge/Temporary/* ]] \
-                                  || fail "$line_no" "copy 只用于 Temporary 分片：${dest}"
-                              target="Ruleset/Surge/${flag#copy=}/$(basename "$dest")"
-                              [[ -z "${copy_seen[$target]:-}" ]] \
-                                  || fail "$line_no" "复制目标重复：${target}"
-                              copy_seen["$target"]=1
-                              echo "$target" >> "$copy_map"
-                              copies=$((copies + 1))
+                          copy=*)
+                              fail "$line_no" "不支持 copy 标记，只支持 critical 标记：${flag}"
                               ;;
                           *)
                               fail "$line_no" "未知标记：${flag}"
@@ -164,21 +141,8 @@ jobs:
           done < "$conf"
 
           (( downloads > 0 )) || fail 0 "没有任何下载来源"
-          for target in "${!copy_seen[@]}"; do
-              [[ -z "${seen[$target]:-}" && -z "${merge_seen[$target]:-}" ]] \
-                  || fail 0 "复制目标与下载或合并输出重复：${target}"
-          done
-          while IFS=$'\t' read -r output inputs; do
-              [[ -z "${seen[$output]:-}" ]] \
-                  || fail 0 "合并输出与下载目标重复：${output}"
-              read -ra input_list <<< "$inputs"
-              for input in "${input_list[@]}"; do
-                  [[ -n "${seen[$input]:-}" ]] \
-                      || fail 0 "合并输入不在下载来源里：${input}（输出 ${output}）"
-              done
-          done < "$merges"
 
-          echo "规则来源：下载 ${downloads} 条，关键源 ${criticals} 个，复制 ${copies} 个，合并 ${merge_groups} 组"
+          echo "规则来源：下载 ${downloads} 条，关键源 ${criticals} 个"
 
       - name: 下载 mihomo 规则
         working-directory: ${{ github.workspace }}/Tools-repo
