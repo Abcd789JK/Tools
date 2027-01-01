@@ -7,7 +7,7 @@
 [Argument]
 blockUpload=switch,true,false,tag=屏蔽上传按钮, desc=屏蔽上传按钮
 blockImmersive=switch,true,false,tag=屏蔽选段按钮, desc=屏蔽选段按钮
-blockShorts=switch,false,true,tag=屏蔽Shorts按钮, desc=屏蔽Shorts按钮
+blockShorts=switch,true,false,tag=屏蔽Shorts按钮, desc=屏蔽Shorts按钮
 blockSubscriptions=switch,true,false,tag=屏蔽订阅按钮, desc=屏蔽订阅按钮
 captionLang=input,"off",tag=字幕翻译语言, desc=字幕翻译语言，语言代码遵循 Google Translate Languages Codes，填 off 关闭翻译
 debug=switch,false,true,tag=启用调试模式, desc=启用调试模式

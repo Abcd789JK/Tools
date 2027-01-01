@@ -1,6 +1,6 @@
 #!name=Youtube (Music) Enhance
 #!desc=适用于 Youtube & Youtube Music，基于 Maasea 版增加隐藏订阅按钮
-#!arguments=屏蔽上传按钮:true,屏蔽选段按钮:true,屏蔽Shorts按钮:false,屏蔽订阅按钮:true,字幕翻译语言:off,启用调试模式:false
+#!arguments=屏蔽上传按钮:true,屏蔽选段按钮:true,屏蔽Shorts按钮:true,屏蔽订阅按钮:true,字幕翻译语言:off,启用调试模式:false
 #!arguments-desc=- 屏蔽参数：[true, false] \n- 翻译参数：[语言代码, off] \n\n1. 语言代码遵循 Google Translate Languages Codes, 当填入 off 时关闭翻译\n2. 开启调试模式用于输出更多日志
 
 
