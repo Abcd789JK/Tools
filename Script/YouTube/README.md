@@ -6,6 +6,6 @@
 - `youtube.response.js`：上游打包脚本的本地副本，只改了两处：
   1. 默认参数 `decodeParams({...})` 里加 `blockSubscriptions:!0`
   2. guide 底栏移除列表里加 `e.blockSubscriptions&&t.push("FEsubscriptions")`
-- request 脚本未改，仍引用上游地址。
+- `youtube.request.js`：上游原样复制，未修改，模块里两个 request 脚本路径都指向本地副本。
 
-上游更新后：重新下载上游 `Script/Youtube/youtube.response.js` 覆盖本地副本，按上面两处重新打补丁，文件头保留出处和修改说明。
+上游更新后：重新下载上游 `Script/Youtube/youtube.response.js` 和 `youtube.request.js` 覆盖本地副本，response 按上面两处重新打补丁，文件头保留出处和修改说明。
