@@ -1,54 +1,35 @@
 # Tools
 
-自用的杂项仓库：Bash 脚本、几篇 Linux 教程。内容大多收集自互联网开源项目，我只做整理。
+去广告脚本仓库：拦截软件广告、净化应用界面，主要给 Surge 和 Loon 用。内容大多收集自互联网开源项目，我只做整理和少量修改，出处写在各脚本自己的说明里。
 
 > [!IMPORTANT]
-> mihomo 安装和管理脚本已经搬到 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，以后在那边维护。装 mihomo 去那边，这个仓库不再提供安装脚本。
+> mihomo 安装和管理脚本、配套教程已经搬到 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，装 mihomo 和看教程都去那边，这个仓库只放脚本。
 
-## 仓库里有什么
+## 去广告脚本
 
-- `Script/Bash/`：5 个运维脚本，仓库同步、模块转换下载、证书申请。用法见 [Bash 脚本说明](Script/Bash/README.md)。
-- `Script/README_CN.md`：Linux 装 mihomo 的图文教程，PVE/LXC 直通 TUN 的步骤在里面。
-- `Tutorial/`：AdGuardHome、SNMP、Proxmox VE 换源和硬件直通，4 篇。
-- `Picture/`：图片，没什么用处说明，就是放着。
+- `Script/YouTube/`：YouTube / YouTube Music 净化，屏蔽 Shorts、上传按钮、订阅按钮等。Surge 模块和 Loon 插件各一份，说明见 [YouTube 净化脚本](Script/YouTube/README.md)。
 
-## 用法
+后面新增的软件去广告脚本也放 `Script/` 下面，一个软件一个目录。
 
-装 mihomo（root 执行）：
+## 自用运维脚本
 
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Abcd789JK/mihomo_scripts/main/install.sh)
-```
-
-PVE / LXC 容器要先直通 TUN，不然 TUN 模式起不来，步骤在 [Linux 系统安装 mihomo 教程](Script/README_CN.md)。
-
-教程直接看文件：
-
-- [Linux 系统安装 mihomo 教程](Script/README_CN.md)
-- [Linux 系统安装 AdGuardHome](Tutorial/Linux%20%E7%B3%BB%E7%BB%9F%E5%AE%89%E8%A3%85%20AdGuardHome%20%E6%95%99%E7%A8%8B.md)
-- [Linux 系统安装 SNMP](Tutorial/Linux%20%E7%B3%BB%E7%BB%9F%E5%AE%89%E8%A3%85%20SNMP%20%E6%95%99%E7%A8%8B.md)
-- [Proxmox VE 系统换源](Tutorial/Proxmox%20VE%20%E7%B3%BB%E7%BB%9F%E6%8D%A2%E6%BA%90%E6%95%99%E7%A8%8B.md)
-- [Proxmox VE 系统直通硬件](Tutorial/Proxmox%20VE%20%E7%B3%BB%E7%BB%9F%E7%9B%B4%E9%80%9A%E7%A1%AC%E4%BB%B6%E6%95%99%E7%A8%8B.md)
+- `Script/Bash/`：5 个 Bash 脚本，仓库同步备份、Loon 插件转换、Surge 模块下载、SSL 证书申请。用法见 [Bash 脚本说明](Script/Bash/README.md)。
 
 更新不定期，想起来就改。改了什么看提交记录。
 
 ## 常见问题
 
-**mihomo 从哪装？**
+**mihomo 从哪装？教程在哪？**
 
-[mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)。这个仓库里的旧脚本别再用了。
-
-**PVE / LXC 里装不上或跑不起来？**
-
-多半是 TUN 没直通。按[教程](Script/README_CN.md)先把 `/dev/net/tun` 直通进容器。
+[mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)。这个仓库里的旧教程已经全部转移过去。
 
 **有问题去哪反馈？**
 
-提 Issue，写清用的哪个文件、系统和客户端版本、操作步骤和报错。信息不全我没法定位。
+提 Issue，写清用的哪个脚本、客户端和版本、操作步骤和报错。信息不全我没法定位。
 
 ## 版权与授权
 
-我自己写的 README、脚本和教程，版权归我，保留所有权利，见 [LICENSE](LICENSE)。
+我自己写的 README 和脚本，版权归我，保留所有权利，见 [LICENSE](LICENSE)。第三方脚本按其原作者的授权使用，出处见各目录说明。
 
 ## 免责声明
 
@@ -61,7 +42,3 @@ PVE / LXC 容器要先直通 TUN，不然 TUN 模式起不来，步骤在 [Linux
 - 下载后 24 小时内从计算机或手机中完全删除。
 - 以上针对本仓库和原创内容；第三方资源以原作者要求为准，我不替他们设定或扩大限制。
 - 保留随时更改或补充本声明的权利。复制了本仓库任何文件，即视为接受本声明。
-
-## 鸣谢
-
-- 内核：[mihomo](https://github.com/MetaCubeX/mihomo)
