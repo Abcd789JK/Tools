@@ -1,13 +1,12 @@
 # Tools
 
-自用的杂项仓库：Surge 规则、Bash 脚本、几篇 Linux 教程。内容大多收集自互联网开源项目，我只做整理。
+自用的杂项仓库：Bash 脚本、几篇 Linux 教程。内容大多收集自互联网开源项目，我只做整理。
 
 > [!IMPORTANT]
 > mihomo 安装和管理脚本已经搬到 [mihomo_scripts](https://github.com/Abcd789JK/mihomo_scripts)，以后在那边维护。装 mihomo 去那边，这个仓库不再提供安装脚本。
 
 ## 仓库里有什么
 
-- `Ruleset/Surge/`：4 个静态规则列表，手动维护，不自动更新。
 - `Script/Bash/`：5 个运维脚本，仓库同步、模块转换下载、证书申请。用法见 [Bash 脚本说明](Script/Bash/README.md)。
 - `Script/README_CN.md`：Linux 装 mihomo 的图文教程，PVE/LXC 直通 TUN 的步骤在里面。
 - `Tutorial/`：AdGuardHome、SNMP、Proxmox VE 换源和硬件直通，4 篇。
@@ -22,8 +21,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Abcd789JK/mihomo_scripts/mai
 ```
 
 PVE / LXC 容器要先直通 TUN，不然 TUN 模式起不来，步骤在 [Linux 系统安装 mihomo 教程](Script/README_CN.md)。
-
-Surge 规则从 `Ruleset/Surge/` 拿文件自己导入。静态文件，不会跟着上游更新，介意这点的别用。
 
 教程直接看文件：
 
@@ -45,10 +42,6 @@ Surge 规则从 `Ruleset/Surge/` 拿文件自己导入。静态文件，不会�
 
 多半是 TUN 没直通。按[教程](Script/README_CN.md)先把 `/dev/net/tun` 直通进容器。
 
-**Surge 规则为什么不自动更新？**
-
-静态文件，本来就不自动更新。需要自动更新的规则集去看我的另一个仓库。
-
 **有问题去哪反馈？**
 
 提 Issue，写清用的哪个文件、系统和客户端版本、操作步骤和报错。信息不全我没法定位。
@@ -56,8 +49,6 @@ Surge 规则从 `Ruleset/Surge/` 拿文件自己导入。静态文件，不会�
 ## 版权与授权
 
 我自己写的 README、脚本和教程，版权归我，保留所有权利，见 [LICENSE](LICENSE)。
-
-`Ruleset/` 里的规则来自互联网开源项目，版权归各原作者，按他们原始的许可证用。我不重新授权，也不改变许可条件。
 
 ## 免责声明
 
