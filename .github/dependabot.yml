@@ -8,6 +8,6 @@ updates:
     schedule:
       interval: "daily"
       timezone: "Asia/Hong_Kong"
-      time: "02:30"
+      time: "16:47"
     pull-request-branch-name:
       separator: "-"

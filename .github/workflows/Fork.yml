@@ -1,9 +1,9 @@
 # ----------------------------------------
 # name   : Fork.yml
 # desc   : 定时拉取上游 mihomo 规则文件，提交并推送
-# date   : 2026-12-24 21:25:14
+# date   : 2027-01-01 21:36:37
 # author : ChatGPT JK789
-# ver    : 0.1.21
+# ver    : 0.1.22
 # ----------------------------------------
 
 name: 拉取上游 mihomo 规则
@@ -11,8 +11,8 @@ name: 拉取上游 mihomo 规则
 on:
   workflow_dispatch:
   schedule:
-    # cron 是 UTC，对应香港 02:15
-    - cron: '15 18 * * *'
+    # cron 是 UTC，对应香港 01:51，分钟避开 :59-:13 高峰段
+    - cron: '51 17 * * *'
 
 permissions: {}
 
