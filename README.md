@@ -10,6 +10,7 @@
 - `Script/YouTube/`：YouTube / YouTube Music 净化，屏蔽 Shorts、上传按钮、订阅按钮等。Surge 模块和 Loon 插件各一份，说明见 [YouTube 净化脚本](Script/YouTube/README.md)。
 - `Script/Talkatone/`：Talkatone 去广告，29 条广告域名拦截，不用开 MitM。Surge 模块和 Loon 插件各一份，说明见 [Talkatone 去广告](Script/Talkatone/README.md)。
 - `Script/AiSi/`：爱思助手去广告，开屏、广告上报、三页空白、搜索页净化，需开 MitM。Surge 模块和 Loon 插件各一份，说明见 [爱思助手去广告](Script/AiSi/README.md)。
+- `Script/WanNianLi/`：中华万年历去广告，大精简推广入口，需开 MitM。Surge 模块一份，说明见 [中华万年历去广告](Script/WanNianLi/README.md)。
 
 后面新增的软件去广告脚本也放 `Script/` 下面，一个软件一个目录。
 
