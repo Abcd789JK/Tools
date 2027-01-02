@@ -3,13 +3,15 @@
 #!author = Abcd789JK
 #!category = Block Ads
 #!tag = 广告拦截模块
-#!date = 2027-01-02 17:25:22
+#!date = 2027-01-02 18:02:00
 
 [URL Rewrite]
-# 开屏广告、广告上报
-^https:\/\/list-app-m\.i4\.cn\/(getopfstadinfo|adclickdescb)\.xhtml - reject-dict
 # 广告图
 ^https?:\/\/(d\.image|d-image)\.i4\.cn\/adInfo\/ - reject-img
+
+[Map Local]
+# 开屏广告、广告上报
+^https:\/\/list-app-m\.i4\.cn\/(getopfstadinfo|adclickdescb)\.xhtml data-type=text data="{}" status-code=200 header="Content-Type:application/json"
 
 [Body Rewrite]
 # 精选、应用、游戏三页空白
