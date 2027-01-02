@@ -3,7 +3,7 @@
 #!author = Abcd789JK
 #!category = Block Ads
 #!tag = 广告拦截模块
-#!date = 2027-01-02 17:16:50
+#!date = 2027-01-02 17:25:22
 
 [URL Rewrite]
 # 开屏广告、广告上报
@@ -11,9 +11,11 @@
 # 广告图
 ^https?:\/\/(d\.image|d-image)\.i4\.cn\/adInfo\/ - reject-img
 
-[Script]
-# 精选、应用、游戏三页空白；搜索页热门搜索、热门推荐全清
-aisi = type=http-response,pattern=^https:\/\/list-app-m\.i4\.cn\/(getAppList|getHotSearchList)\.xhtml,requires-body=1,script-path=https://raw.githubusercontent.com/Abcd789JK/Tools/main/Script/AiSi/aisi.js
+[Body Rewrite]
+# 精选、应用、游戏三页空白
+http-response-jq ^https:\/\/list-app-m\.i4\.cn\/getAppList\.xhtml '.app = [] | .spappli = [] | .ad = [] | .adli = [] | .bannerMenuItem = []'
+# 搜索页热门搜索、热门推荐全清
+http-response-jq ^https:\/\/list-app-m\.i4\.cn\/getHotSearchList\.xhtml '.list = [] | .list2 = [] | .adli = [] | .spappli = []'
 
 [MITM]
 hostname = %APPEND% list-app-m.i4.cn
