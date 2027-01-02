@@ -4,3 +4,8 @@
 
 - `AiSi.sgmodule`：Surge 模块
 - `AiSi.plugin`：Loon 插件
+
+## 添加链接
+
+- Surge：https://raw.githubusercontent.com/Abcd789JK/Tools/main/Script/AiSi/AiSi.sgmodule
+- Loon：https://raw.githubusercontent.com/Abcd789JK/Tools/main/Script/AiSi/AiSi.plugin

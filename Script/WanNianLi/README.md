@@ -4,3 +4,8 @@
 
 - `WanNianLi.sgmodule`：Surge 模块
 - `WanNianLi.plugin`：Loon 插件
+
+## 添加链接
+
+- Surge：https://raw.githubusercontent.com/Abcd789JK/Tools/main/Script/WanNianLi/WanNianLi.sgmodule
+- Loon：https://raw.githubusercontent.com/Abcd789JK/Tools/main/Script/WanNianLi/WanNianLi.plugin

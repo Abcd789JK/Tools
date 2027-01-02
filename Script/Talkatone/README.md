@@ -4,3 +4,8 @@
 
 - `Talkatone.sgmodule`：Surge 模块
 - `Talkatone.plugin`：Loon 插件
+
+## 添加链接
+
+- Surge：https://raw.githubusercontent.com/Abcd789JK/Tools/main/Script/Talkatone/Talkatone.sgmodule
+- Loon：https://raw.githubusercontent.com/Abcd789JK/Tools/main/Script/Talkatone/Talkatone.plugin
