@@ -1,10 +1,6 @@
 # 爱思助手去广告
 
-广告和业务接口都在 `list-app-m.i4.cn`，不能拦域名，靠 MitM 改响应。需开 MitM，只加 `list-app-m.i4.cn` 一个域名。
+去开屏广告和广告上报，精选、应用、游戏三页空白，搜索页热门搜索、热门推荐清空。需开 MitM。
 
-处理四处：开屏广告和广告上报直接回空，精选、应用、游戏三页弄成空白（列表、专题、广告、顶部壁纸表情等入口全清），搜索页热门搜索、热门推荐全清，广告图换成空图。字段置空数组不删除，删了搜索页会报 `undefined`。搜索历史记录是 App 本地存的，插件清不掉，要在 App 里手动清。
-
-- `AiSi.sgmodule`：Surge 模块，改响应走 Body Rewrite 的 jq。
-- `AiSi.plugin`：Loon 插件，改响应走 jq。
-
-两份都不用脚本。
+- `AiSi.sgmodule`：Surge 模块
+- `AiSi.plugin`：Loon 插件
